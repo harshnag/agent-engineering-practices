@@ -13,6 +13,13 @@ Code blocks, inline code, URLs, and front matter are ignored. Results are eviden
 for a human-quality review, not proof of AI authorship. The stats block, including
 the Graphite reference values, is reported for comparison and never changes the verdict,
 except the tier-3 uniform-rhythm hit (sentence-length SD < 6 over 15+ sentences).
+
+Steps get four extra checks (step-too-long, step-semicolon, step-two-instructions,
+step-condition-last), from ASD-STE100 rules on procedures. There is no option for them:
+they run on every item that is a step and on nothing else. A step is an ordered-list
+item, a task-list item ("- [ ] ..."), or a bullet whose first word is a bare imperative
+verb from STEP_VERBS. Long sentences, semicolons and uppercase BCP 14 keywords (MUST,
+SHOULD, MAY, ...) across the whole text are counted in the stats only.
 """
 from __future__ import annotations
 
@@ -191,6 +198,33 @@ FICTION_PHRASES = [
     r"mind rac(?:ed|ing)",
 ]
 
+# Steps. The idea of sorting procedure text from description before applying sentence caps, and the
+# trailing-condition check, are adapted from evals/ste_lint.py in AminBlg/SimpleEnglish, MIT licence,
+# (c) 2026 AminBlg. The rules themselves are ASD-STE100 Issue 9 (5.1-5.4, 8.1, 8.4-8.7), paraphrased;
+# no word from the ASD dictionary is shipped here. STEP_VERBS is an ordinary list of instruction verbs.
+STEP_VERBS = set("""
+run add set open close install uninstall create delete remove restart reboot check make use copy paste
+click select enter type send record ask keep start stop deploy push pull merge update upgrade read write
+test confirm verify go sign build commit review save edit change replace rename move list find search
+fetch clone tag note mark enable disable configure call reply report tell wait retry rerun restore
+revert apply approve publish release upload download attach drop kill schedule submit sync watch look
+leave put give take choose pick skip print export import load reload refresh clear reset rebase squash
+fix define pin unpin grant revoke rotate generate compile lint follow repeat compare ensure avoid prefer
+do don't never always
+""".split())
+# "Test results are stored", "Release notes have": a noun, not a verb, when one of these comes next.
+NOT_AFTER_VERB = set("is are was were has have had will can must should may might would could does did of".split())
+STEP_MAX_WORDS = 20     # ASD-STE100 rule 5.1, procedures
+LONG_SENTENCE = 25      # rule 6.3, descriptions; whole-text stats only
+SUBORDINATORS = r"(?:if|when|whenever|once|after|before|while|until|unless|as soon as)\b"
+# "Check if the port is open" asks whether; "Restart it if needed" is a stock tail, not a condition to read first.
+COND_NOT_AFTER = set("check ask confirm verify test record note see know decide say tell find learn show log report".split())
+COND_STOCK_TAIL = re.compile(r"(?:if|when) (?:needed|necessary|required|any|so|not|possible|applicable|present)\W*$", re.I)
+STEP_UNIT = (r"(?:%|ms|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|weeks?|months?|years?|[kKMGT]i?B|bytes?|"
+             r"px|em|rem|V|A|W|Hz|[kMG]Hz)")
+SPEC_KEYWORD_RE = re.compile(r"\b(?:MUST\s+NOT|MUST|SHALL\s+NOT|SHALL|SHOULD\s+NOT|SHOULD|NOT\s+RECOMMENDED|RECOMMENDED|"
+                             r"REQUIRED|MAY|OPTIONAL)\b")
+
 
 @dataclass
 class Hit:
@@ -272,6 +306,9 @@ def rhythm(text: str) -> dict:
     n = len(toks)
     per1k = (lambda c: round(c / n * 1000, 1)) if n else (lambda c: 0.0)
     out = {"sentences": len(lens), "paragraphs": len(paras)}
+    if lens:
+        over = sum(1 for x in lens if x > LONG_SENTENCE)
+        out.update(sentences_over_25_words=over, sentences_over_25_share=round(over / len(lens), 2))
     if len(lens) >= 5:
         mean = statistics.mean(lens)
         sd = statistics.pstdev(lens)
@@ -285,6 +322,7 @@ def rhythm(text: str) -> dict:
         out["contractions_per_1k"] = per1k(sum(1 for t in toks if re.search(r"[a-z]['\u2019](?:t|s|re|ve|ll|d|m)$", t, re.I)))
         out["questions_per_1k"] = per1k(len(re.findall(r"\?(?=\s|$)", prose)))
         out["dashes_per_1k"] = per1k(len(re.findall(RULE_BY_ID["dash"][3], text)))
+        out["semicolons_per_1k"] = per1k(re.sub(r"&#?\w+;", "", text).count(";"))
     out["reference"] = REFERENCE
     return out
 
@@ -323,8 +361,113 @@ def echo_fragments(text: str) -> list[Hit]:
     return hits
 
 
+def spec_keywords(text: str, lines_from: str | None = None) -> list[tuple[str, int]]:
+    """Uppercase BCP 14 keywords (RFC 2119, RFC 8174) and where they are.
+
+    Case-sensitive: under RFC 8174 a lowercase "must" is ordinary English. A line with no lowercase
+    letter is a shouted heading, not a requirement. lines_from is a same-length copy of text that
+    still has its line breaks, for callers that folded them."""
+    src = text if lines_from is None else lines_from
+    out = []
+    for m in SPEC_KEYWORD_RE.finditer(text):
+        s, e = src.rfind("\n", 0, m.start()) + 1, src.find("\n", m.start())
+        if re.search(r"[a-z]", src[s:e if e >= 0 else len(src)]):
+            out.append((" ".join(m.group(0).split()), m.start()))
+    return out
+
+
+def list_items(cleaned: str) -> list[tuple[str, int, int]]:
+    """(kind, start, end) of each list item, wrapped continuation lines included."""
+    items: list[list] = []
+    cur, pos, prev_blank = None, 0, True
+    for line in cleaned.split("\n"):
+        start, pos = pos, pos + len(line) + 1
+        m = re.match(r"[ \t]*(?:(\d+)[.)]|[-*+])[ \t]+(\[[ xX]\][ \t]+)?", line)
+        # A wrapped prose line that happens to begin "3. " is not a list item.
+        if m and (not m.group(1) or m.group(1) == "1" or prev_blank or cur):
+            cur = ["task" if m.group(2) else "ordered" if m.group(1) else "bullet", start, start + len(line)]
+            items.append(cur)
+        elif cur and line.strip() and not re.match(r"[ \t]*(?:#|\||>)", line):
+            cur[2] = start + len(line)
+        else:
+            cur = None
+        prev_blank = not line.strip()
+    return [(k, s, e) for k, s, e in items]
+
+
+def step_text(raw: str) -> str:
+    """A step as countable text. A code span, URL, parenthetical, quoted string, or number with its
+    unit becomes one word, X (ASD-STE100 rules 8.5-8.7); link text stays and its target goes."""
+    s = re.sub(r"^[ \t]*(?:\d+[.)]|[-*+])[ \t]+(?:\[[ xX]\][ \t]+)?", "", raw)
+    s = s.replace("\u2019", "'").replace("\u2018", "'")
+    s = re.sub(r"`[^`\n]*`", "X", s)
+    s = re.sub(r"!?\[([^\]\n]*)\]\([^)\n]*\)", r"\1", s)
+    s = re.sub(r"(?:https?://|www\.)\S+", "X", s)
+    while re.search(r"\([^()]*\)", s):
+        s = re.sub(r"\([^()]*\)", "X", s)
+    s = re.sub(r"\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d", "X", s)
+    s = re.sub(rf"(?<![\w.])\d[\d.,]*\s?{STEP_UNIT}(?!\w)", "X", s)
+    s = re.sub(r"\*\*|__|(?<!\w)[*_]|[*_](?!\w)", "", s)
+    return " ".join(s.split())
+
+
+def step_sentences(step: str) -> list[str]:
+    """Sentences of a step; a colon that ends a lead-in ends a sentence (rule 8.4)."""
+    step = re.sub(r"\b(?:e\.g|i\.e|etc|vs|cf)\.", "X", step, flags=re.I)
+    return [p for p in re.split(r"(?<=[.!?:])\s+", step) if p.strip()]
+
+
+def count_words(sentence: str) -> int:
+    return sum(1 for t in sentence.split() if re.search(r"[A-Za-z0-9]", t))
+
+
+def imperative(step: str) -> bool:
+    """The step opens with a bare instruction verb: "Run the tests", not "Runs", "Run:" or "Test results are"."""
+    ws = step.split()
+    if not ws or ws[0].lower() not in STEP_VERBS:
+        return False
+    following = {re.sub(r"[^a-z']", "", w.lower()) for w in ws[1:3]}
+    return not following & NOT_AFTER_VERB and not (len(ws) > 1 and ws[1][:1] in ":-\u2014\u2013")
+
+
+def step_hits(src: str, cleaned: str) -> tuple[list[Hit], int]:
+    """Hits for every step, and how many steps there were. Only steps are checked; prose never is."""
+    hits, steps = [], 0
+    for kind, start, end in list_items(cleaned):
+        st = step_text(src[start:end])
+        if kind == "bullet" and not imperative(st):
+            continue
+        steps += 1
+        line, shown = line_of(src, start), " ".join(src[start:end].split())
+        shown = shown if len(shown) <= 140 else shown[:137] + "..."
+        sents = step_sentences(st)
+        longest = max((count_words(p) for p in sents), default=0)
+        if longest > STEP_MAX_WORDS:
+            hits.append(Hit("step-too-long", 2, f"Step sentence over {STEP_MAX_WORDS} words ({longest})", line, shown))
+        # A semicolon that ends the item ("- record the file;") is list punctuation, not a joined sentence.
+        if ";" in re.sub(r"&#?\w+;|;\s*(?:(?:and|or)\s*)?$", "", st):
+            hits.append(Hit("step-semicolon", 2, "Semicolon in a step", line, shown))
+        for m in re.finditer(r"(?:\band then|,\s*then|;)\s+([A-Za-z']+)", st, re.I):
+            clause = re.split(r"(?<=[.!?:])\s+", st[:m.start()])[-1]
+            in_condition = re.match(SUBORDINATORS, clause, re.I) and "," not in clause   # "If it fails, then rerun"
+            if m.group(1).lower() in STEP_VERBS and not in_condition:
+                hits.append(Hit("step-two-instructions", 3, "Two instructions in one step", line, shown))
+                break
+        first = sents[0] if sents else ""
+        if imperative(first):
+            for m in re.finditer(r"(\S+)\s+(?:if|unless|when)\b", first, re.I):
+                if m.group(1).lower().strip(",") in COND_NOT_AFTER or COND_STOCK_TAIL.match(first[m.end(1):].strip()):
+                    continue
+                if re.search(r"\b(?:that|which|who|whose)\b", first[:m.end(1)], re.I):
+                    break   # "Write tests that would fail if it broke": the condition is inside a relative clause
+                hits.append(Hit("step-condition-last", 3, "Condition after the instruction (put it first)", line, shown))
+                break
+    return hits, steps
+
+
 def scan(text: str, source: str, fiction: bool) -> Report:
-    cleaned = clean(text.lstrip("\ufeff").replace("\r\n", "\n"))
+    src = text.lstrip("\ufeff").replace("\r\n", "\n")
+    cleaned = clean(src)
     norm = cleaned.replace("\u2019", "'").replace("\u2018", "'")
     rep = Report(source=source, words=len(re.findall(r"[A-Za-z][A-Za-z'-]*", cleaned)))
     spans: dict[str, list[tuple[int, int]]] = {}
@@ -351,6 +494,11 @@ def scan(text: str, source: str, fiction: bool) -> Report:
         for m in re.finditer(words(*FICTION_PHRASES), norm, re.I):
             rep.hits.append(Hit("fiction-phrase", 2, f"Fiction slop phrase: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
     rep.stats = rhythm(cleaned)
+    step_found, rep.stats["steps"] = step_hits(src, cleaned)
+    rep.hits += step_found
+    kws = spec_keywords(cleaned)
+    rep.stats["spec_keywords"] = len(kws)
+    rep.stats["spec_keywords_present"] = bool(kws)
     if rep.stats.get("dashes_per_1k", 0) <= DASH_PER_1K or len(spans.get("dash", ())) < 2:
         rep.hits = [h for h in rep.hits if h.rule != "dash"]
     else:

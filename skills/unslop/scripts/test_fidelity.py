@@ -222,6 +222,59 @@ class ReviewRegressions(unittest.TestCase):
         self.assertEqual([f["severity"] for f in findings(res, "connectives", "added")], ["warn"])
 
 
+class Modals(unittest.TestCase):
+    """Uppercase BCP 14 keywords must survive exactly; lowercase modals must keep their meaning."""
+
+    # (before, after, class, severity of the finding that must appear)
+    CHANGES = [
+        ("Clients MAY retry the upload.\n", "Clients can retry the upload.\n", "spec_keywords"),
+        ("Clients SHOULD retry the upload.\n", "Clients should retry the upload.\n", "spec_keywords"),
+        ("Clients SHALL retry the upload.\n", "Clients MUST retry the upload.\n", "spec_keywords"),
+        ("Clients MUST NOT retry the upload.\n", "Clients MUST retry the upload.\n", "spec_keywords"),
+        ("Clients MUST retry. Servers MAY log it.\n", "Clients MAY retry. Servers MUST log it.\n", "spec_keywords"),
+        ("The job may fail on a cold start.\n", "The job can fail on a cold start.\n", "modals"),
+        ("The job might fail on a cold start.\n", "The job can fail on a cold start.\n", "modals"),
+        ("The job could fail on a cold start.\n", "The job will fail on a cold start.\n", "modals"),
+        ("You may restart the worker.\n", "You must restart the worker.\n", "modals"),
+        ("You should restart the worker.\n", "You must restart the worker.\n", "modals"),
+        ("You must restart the worker.\n", "You should restart the worker.\n", "modals"),
+        ("You should restart the worker.\n", "Restart the worker.\n", "modals"),
+    ]
+    SAME = [
+        ("Clients MUST retry. Servers MAY log it.\n", "Servers MAY log it. Clients MUST retry.\n"),
+        ("You should restart the worker.\n", "You ought to restart the worker.\n"),
+        ("The job can fail on a cold start.\n", "The job can fail during a cold start.\n"),
+        ("## OPTIONAL SETTINGS\n\nSet it.\n", "## Optional settings\n\nSet it.\n"),
+        ("Clients must retry the upload.\n", "Clients must retry each upload.\n"),
+    ]
+
+    def test_each_change_is_an_error(self):
+        for before, after, cls in self.CHANGES:
+            with self.subTest(before=before, after=after):
+                res = fidelity.compare(before, after)
+                got = [f for k in fidelity.KINDS for f in findings(res, cls, k)]
+                self.assertIn("error", {f["severity"] for f in got}, fidelity.render(res))
+
+    def test_keeping_the_modal_is_clean(self):
+        for before, after in self.SAME:
+            with self.subTest(before=before, after=after):
+                res = fidelity.compare(before, after)
+                bad = [f for c in ("modals", "spec_keywords") for k in fidelity.KINDS for f in findings(res, c, k)]
+                self.assertEqual(bad, [], fidelity.render(res))
+                self.assertEqual(res["summary"]["errors"], 0, fidelity.render(res))
+
+    def test_keyword_in_code_is_not_a_keyword(self):
+        res = fidelity.compare("Set `MUST` in the config file.\n", "Set `SHOULD` in the config file.\n")
+        self.assertNotIn("spec_keywords", res["classes"])
+        self.assertTrue(findings(res, "identifiers", "dropped"))
+
+    def test_whole_text_names_the_lost_keyword(self):
+        res = fidelity.compare("Clients MAY retry the upload.\n", "Clients can retry the upload.\n")
+        self.assertEqual([f["item"] for f in findings(res, "spec_keywords", "dropped")], ["MAY (1 -> 0)"])
+        res = fidelity.compare("Clients SHALL retry the upload.\n", "Clients MUST retry the upload.\n")
+        self.assertEqual([f["item"] for f in findings(res, "spec_keywords", "added")], ["MUST (0 -> 1)"])
+
+
 class OwnTells(unittest.TestCase):
     def test_tell_present_only_after_is_listed(self):
         before = "The cache is rebuilt nightly. Requests are faster afterwards.\n"

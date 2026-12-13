@@ -47,6 +47,35 @@ CASES = {
                    ("## What We Found\n\nText.", "Why does it fail? Nobody knows.")],
     "announce-list": [("Here are three things to know.", "There are three files in the folder.")],
     "ai-vocab-era": [("We delve into the logs.", "We dig into the logs.")],
+    # Steps: the near miss is either not a step or a step that keeps the rule.
+    "step-too-long": [("1. Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n",
+                       # Exactly 20 words when the code span, parenthetical, quote and "30 seconds" count as one each.
+                       "1. Run `npm run build --workspace site` (it takes about a minute on a laptop) and wait 30 "
+                       "seconds before you read the \"build finished with no errors\" line in the output of the "
+                       "terminal window again.\n"),
+                      ("- Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n",
+                       "1. Check these files before you start the deploy, in this order: the config file, the lock "
+                       "file, the env file and the build log.\n"),
+                      ("1. Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n",
+                       "Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n")],
+    "step-semicolon": [("- Stop the server; it holds the lock.\n", "- Stop the server with `kill -s TERM; wait`.\n"),
+                       ("- [ ] notes drafted; reviewed\n", "The server stopped; the lock was released.\n"),
+                       ("1. The result is stored; nobody reads it.\n", "- Test results are stored; nobody reads them.\n"),
+                       ("Steps:\n\n1. Drain it.\n2. Stop it; wait.\n", "The limit is\n3. Then; it stops.\n"),
+                       ("- Stop the server; it holds the lock.\n", "Before a merge:\n\n- record the file;\n- run the tests; and\n- ask for review.\n")],
+    "step-two-instructions": [("1. Stop the server and then delete the cache.\n", "1. If the build fails, then rerun it.\n"),
+                              ("- Run the tests, then push the branch.\n", "- Run the tests, then the linter.\n")],
+    "step-condition-last": [("1. Restart the worker if the queue is empty.\n", "1. If the queue is empty, restart the worker.\n"),
+                            ("- Stop the server when the queue drains.\n", "- Check if the port is open.\n"),
+                            ("- Do not push unless the build is green.\n", "- Restart the worker if needed.\n"),
+                            ("1. Restart the worker if the queue is empty.\n", "The worker restarts if the queue is empty.\n"),
+                            ("2. Restart the worker if the queue is empty.\n", "1. The worker restarts if the queue is empty.\n"),
+                            ("- Write the tests if the behavior changed.\n",
+                             "- Write tests that would fail if the behavior broke.\n")],
 }
 
 
@@ -111,6 +140,35 @@ class Stats(unittest.TestCase):
 
     def test_passive_voice_is_not_a_tell(self):
         self.assertEqual(rules("The report was written in March. The file was deleted by the job."), set())
+
+    def test_long_sentences_and_semicolons_are_stats_only(self):
+        long = ("The worker reads every message from the queue and writes each result to the shared disk before it "
+                "checks the lease and sleeps for a short while")
+        text = f"{long}; then it wakes. The queue is short. It runs on one host. Nobody watches it. It is fine.\n"
+        rep = slop_scan.scan(text, "t", False)
+        self.assertEqual(rep.stats["sentences_over_25_words"], 1)
+        self.assertEqual(rep.stats["sentences_over_25_share"], 0.2)
+        self.assertGreater(rep.stats["longest_sentence_words"], 25)
+        self.assertGreater(rep.stats["semicolons_per_1k"], 0)
+        self.assertEqual({h.rule for h in rep.hits}, set())
+        self.assertEqual(slop_scan.scan("The queue is short.\n", "t", False).stats["sentences_over_25_words"], 0)
+
+    def test_spec_keywords_counted_case_sensitively(self):
+        st = slop_scan.scan("Clients MUST NOT retry. Servers SHOULD log it and MAY drop it.\n", "t", False).stats
+        self.assertEqual((st["spec_keywords"], st["spec_keywords_present"]), (3, True))
+        for text in ("Clients must not retry and may drop it.\n", "Set `MUST` in the file.\n",
+                     "## OPTIONAL SETTINGS\n\nSet it.\n"):
+            with self.subTest(text=text):
+                st = slop_scan.scan(text, "t", False).stats
+                self.assertEqual((st["spec_keywords"], st["spec_keywords_present"]), (0, False))
+
+    def test_lowercase_modals_are_never_flagged(self):
+        self.assertEqual(rules("1. You should restart it. It may fail and could hang.\n"), set())
+
+    def test_step_count(self):
+        text = ("1. Drain it.\n2. Stop it.\n\n- Run the tests.\n- Runs nightly.\n- Test results are kept.\n"
+                "- [x] notes drafted\n\nThe limit is\n3. Then it stops.\n")
+        self.assertEqual(slop_scan.scan(text, "t", False).stats["steps"], 4)
 
 
 class Cli(unittest.TestCase):
