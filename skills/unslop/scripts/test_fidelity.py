@@ -239,6 +239,10 @@ class Modals(unittest.TestCase):
         ("You should restart the worker.\n", "You must restart the worker.\n", "modals"),
         ("You must restart the worker.\n", "You should restart the worker.\n", "modals"),
         ("You should restart the worker.\n", "Restart the worker.\n", "modals"),
+        ("You may not restart the worker.\n", "You cannot restart the worker.\n", "modals"),
+        ("You might not get a reply.\n", "You can't get a reply.\n", "modals"),
+        ("| ID | Level |\n|---|---|\n| R1 | SHALL |\n", "| ID | Level |\n|---|---|\n| R1 | MUST |\n", "spec_keywords"),
+        ("- R1: SHOULD\n", "- R1: should\n", "spec_keywords"),
     ]
     SAME = [
         ("Clients MUST retry. Servers MAY log it.\n", "Servers MAY log it. Clients MUST retry.\n"),
@@ -246,6 +250,10 @@ class Modals(unittest.TestCase):
         ("The job can fail on a cold start.\n", "The job can fail during a cold start.\n"),
         ("## OPTIONAL SETTINGS\n\nSet it.\n", "## Optional settings\n\nSet it.\n"),
         ("Clients must retry the upload.\n", "Clients must retry each upload.\n"),
+        ("You cannot restart the worker.\n", "You can't restart the worker.\n"),
+        ("If the build should fail, read the log.\n", "If the build fails, read the log.\n"),
+        ("You should restart the worker.\n", "We recommend that you restart the worker.\n"),
+        ("You should restart the worker.\n", "Engineers are advised to restart the worker.\n"),
     ]
 
     def test_each_change_is_an_error(self):
@@ -259,9 +267,16 @@ class Modals(unittest.TestCase):
         for before, after in self.SAME:
             with self.subTest(before=before, after=after):
                 res = fidelity.compare(before, after)
-                bad = [f for c in ("modals", "spec_keywords") for k in fidelity.KINDS for f in findings(res, c, k)]
+                bad = [f for c in ("modals", "spec_keywords") for k in fidelity.KINDS for f in findings(res, c, k)
+                       if f["severity"] == "error"]
                 self.assertEqual(bad, [], fidelity.render(res))
                 self.assertEqual(res["summary"]["errors"], 0, fidelity.render(res))
+
+    def test_inverted_conditional_should_is_not_a_recommendation(self):
+        res = fidelity.compare("Should the build fail, read the log.\n", "If the build fails, read the log.\n")
+        self.assertEqual([f for k in fidelity.KINDS for f in findings(res, "modals", k) if f["severity"] == "error"], [])
+        res = fidelity.compare("Should we restart the worker?\n", "Do we restart the worker?\n")
+        self.assertTrue(findings(res, "modals", "changed"))
 
     def test_keyword_in_code_is_not_a_keyword(self):
         res = fidelity.compare("Set `MUST` in the config file.\n", "Set `SHOULD` in the config file.\n")

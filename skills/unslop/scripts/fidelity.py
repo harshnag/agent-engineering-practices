@@ -73,7 +73,11 @@ STRENGTH = {3: "strong", 2: "medium", 1: "weak", 0: "none"}
 # permitted; "can" says it is able to happen, "will" that it does, "must" that it has to. "should" is a
 # recommendation; "must", "will" or no modal at all turns it into an order or a fact. Lowercase or
 # sentence-initial only: uppercase keywords are BCP 14 and are compared on their own, exactly.
-LOOSE_MODAL_RE = re.compile(r"\b(?:[Mm]ay|[Mm]ight|[Cc]ould|[Cc]an|[Ww]ill|[Mm]ust|[Ss]hould|[Ss]hall)\b")
+LOOSE_MODAL_RE = re.compile(r"\b(?:[Mm]ay|[Mm]ight|[Cc]ould|[Cc]an(?:not|'t)?|[Ww]ill|[Mm]ust|[Ss]hould|[Ss]hall)\b")
+# "If the build should fail" and "Should the build fail, ..." are conditions, not recommendations.
+CONDITIONAL_SHOULD = re.compile(r"\b(?:if|unless|in case)\b(?:\s+[^\s,;:.]+){0,4}\s+$", re.I)
+# "We recommend that you restart it" keeps the strength of "You should restart it".
+KEEPS_SHOULD = re.compile(r"\brecommend(?:s|ed)?\b|\badvise[sd]?\b|\bwe suggest\b", re.I)
 MODAL_SHIFTS = {"may": {"can", "will", "must"}, "might": {"can", "will", "must"}, "could": {"can", "will", "must"},
                 "should": {"must", "will", "shall", None}}
 KINDS = ("changed", "dropped", "fewer", "added")
@@ -288,7 +292,7 @@ class Doc:
             sents.append({"start": a, "end": b, "line": self.raw.count("\n", 0, a) + 1, "text": text,
                           "key": text.lower(), "nums": [(k, c) for p, k, c in self.nums if a <= p < b],
                           "cw": content_words(w), "negation": len(NEG_RE.findall(w)), "modals": modal,
-                          "modal_words": Counter(m.group(0).lower() for m in LOOSE_MODAL_RE.finditer(w)),
+                          "modal_words": modal_words(w),
                           "spec": Counter(k for k, _, p in self.items["spec_keywords"] if a <= p < b),
                           **{c: Counter(x.lower() for x in rx.findall(w)) for c, rx in MARKERS.items()}})
         return sents
@@ -439,15 +443,28 @@ def show_counts(c: Counter) -> str:
     return ", ".join(f"{k} x{n}" for k, n in sorted(c.items())) or "none"
 
 
-def modal_shift(wb: Counter, wa: Counter, mb: Counter, ma: Counter) -> str | None:
+def modal_words(w: str) -> Counter:
+    """Lowercase modals of one sentence; "cannot" and "can't" count as "can", a conditional "should" not at all."""
+    out: Counter = Counter()
+    for m in LOOSE_MODAL_RE.finditer(w):
+        word = m.group(0).lower()
+        if word == "should" and (CONDITIONAL_SHOULD.search(w[:m.start()]) or
+                                 (m.group(0) == "Should" and not w[:m.start()].strip() and not w.rstrip().endswith("?"))):
+            continue
+        out["can" if word.startswith("can") else word] += 1
+    return out
+
+
+def modal_shift(wb: Counter, wa: Counter, mb: Counter, ma: Counter, after: str = "") -> str | None:
     """A modal swapped for one that says something else, inside one strength tier or out of it."""
     lost, gained = wb - wa, wa - wb
     for word in sorted(lost):
         to = sorted(t for t in gained if t in MODAL_SHIFTS.get(word, ()))
         if to:
             return f"{word} -> {to[0]}"
-        # "You should run it" -> "Run it": a recommendation became an order. "ought to" keeps the count.
-        if None in MODAL_SHIFTS.get(word, ()) and sum(ma.values()) < sum(mb.values()):
+        # "You should run it" -> "Run it": a recommendation became an order. "ought to" keeps the count,
+        # and "we recommend" keeps the recommendation.
+        if None in MODAL_SHIFTS.get(word, ()) and sum(ma.values()) < sum(mb.values()) and not KEEPS_SHOULD.search(after):
             return f"{word} dropped"
     return None
 
@@ -498,7 +515,8 @@ def compare_sentences(b: Doc, a: Doc, out: list, kept: dict, reported: set) -> N
         if sb and sa and sb != sa:
             out.append(finding("modals", "changed", ERR, f"strength {STRENGTH[sb]} -> {STRENGTH[sa]}", *pair))
         elif shift := modal_shift(sum((b.sents[i]["modal_words"] for i in bi), Counter()),
-                                  sum((a.sents[j]["modal_words"] for j in ai), Counter()), mb, ma):
+                                  sum((a.sents[j]["modal_words"] for j in ai), Counter()), mb, ma,
+                                  " ".join(a.sents[j]["text"] for j in ai)):
             out.append(finding("modals", "changed", ERR, shift, *pair))
         elif mb != ma:
             kind = "dropped" if sum(mb.values()) > sum(ma.values()) else "added"

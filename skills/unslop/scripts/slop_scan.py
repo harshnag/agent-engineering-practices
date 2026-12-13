@@ -16,11 +16,14 @@ except the tier-3 uniform-rhythm hit (sentence-length SD < 6 over 15+ sentences)
 
 Steps get four extra checks (step-too-long, step-semicolon, step-two-instructions,
 step-condition-last), from ASD-STE100 rules on procedures. There is no option for them:
-they run on every item that is a step and on nothing else. A step is a task-list item
-("- [ ] ..."), or a numbered or bulleted item whose first word, after any leading
-"If/When/Unless ...," clause, is a bare imperative verb from STEP_VERBS. Long sentences,
-semicolons and uppercase BCP 14 keywords (MUST, SHOULD, MAY, ...) across the whole text
-are counted in the stats only.
+they run on every item that is a step and on nothing else. They are advice on how to
+write instructions, not AI tells, so they are reported in their own "instruction checks"
+section and never change the weighted density or the verdict. A step is a task-list item
+("- [ ] ..."); a numbered item whose first word, after any leading "If/When/Unless ...,"
+clause, is a bare imperative verb from STEP_VERBS; or a bullet that passes the same test
+and sits in a list after a lead-in line ending with ":". Long sentences, semicolons and
+uppercase BCP 14 keywords (MUST, SHOULD, MAY, ...) across the whole text are counted in
+the stats only.
 """
 from __future__ import annotations
 
@@ -214,8 +217,13 @@ fix define pin unpin grant revoke rotate generate compile lint follow repeat com
 drain
 do don't never always
 """.split())
-# "Test results are stored", "Release notes have": a noun, not a verb, when one of these comes next.
-NOT_AFTER_VERB = set("is are was were has have had will can must should may might would could does did of".split())
+# "Test results are stored", "Test coverage went up": a noun, not a verb, when one of these comes next.
+NOT_AFTER_VERB = set("""
+is are was were be been being am has have had will can must should may might would could does did of
+went goes got gets became becomes grew grows fell falls rose rises stayed stays remained remains seems
+seemed now
+""".split())
+ADVICE_LABEL = "instruction checks (advice, not AI tells)"
 STEP_MAX_WORDS = 20     # ASD-STE100 rule 5.1, procedures
 LONG_SENTENCE = 25      # rule 6.3, descriptions; whole-text stats only
 SUBORDINATORS = r"(?:if|when|whenever|once|after|before|while|until|unless|as soon as)\b"
@@ -245,6 +253,9 @@ class Report:
     words: int
     hits: list[Hit] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    # Step checks: STE conformance is advice for instructions, not evidence of AI writing, so these
+    # never enter the weighted density or the verdict.
+    advice: list[Hit] = field(default_factory=list)
 
 
 def clean(text: str) -> str:
@@ -368,35 +379,53 @@ def echo_fragments(text: str) -> list[Hit]:
 def spec_keywords(text: str, lines_from: str | None = None) -> list[tuple[str, int]]:
     """Uppercase BCP 14 keywords (RFC 2119, RFC 8174) and where they are.
 
-    Case-sensitive: under RFC 8174 a lowercase "must" is ordinary English. A line with no lowercase
-    letter is a shouted heading, not a requirement. lines_from is a same-length copy of text that
+    Case-sensitive: under RFC 8174 a lowercase "must" is ordinary English. A Markdown heading with no
+    lowercase letter ("## OPTIONAL SETTINGS") is shouted, not a requirement. Table rows and list items
+    are never exempt: "| R1 | SHALL |" is a requirement. lines_from is a same-length copy of text that
     still has its line breaks, for callers that folded them."""
     src = text if lines_from is None else lines_from
     out = []
     for m in SPEC_KEYWORD_RE.finditer(text):
         s, e = src.rfind("\n", 0, m.start()) + 1, src.find("\n", m.start())
-        if re.search(r"[a-z]", src[s:e if e >= 0 else len(src)]):
+        e = e if e >= 0 else len(src)
+        line, below = src[s:e], src[e + 1:].split("\n", 1)[0]
+        heading = re.match(r"[ \t]{0,3}#{1,6}(?:[ \t]|$)", line) or (
+            line.strip() and re.fullmatch(r"[ \t]{0,3}(?:=+|-+)[ \t]*", below)
+            and not re.match(r"[ \t]*(?:[-*+]|\d+[.)]|\||>)", line))
+        if not heading or re.search(r"[a-z]", line):
             out.append((" ".join(m.group(0).split()), m.start()))
     return out
 
 
-def list_items(cleaned: str) -> list[tuple[str, int, int]]:
-    """(kind, start, end) of each list item, wrapped continuation lines included."""
+def list_items(cleaned: str) -> list[tuple[str, int, int, bool]]:
+    """(kind, start, end, led_in) of each list item, wrapped continuation lines included.
+
+    led_in: the list follows a lead-in line that ends with a colon ("To deploy:"), or the item sits
+    under a parent item that does."""
     items: list[list] = []
-    cur, pos, prev_blank = None, 0, True
+    cur, pos, prev_blank, in_list, led_in, last = None, 0, True, False, False, ""
     for line in cleaned.split("\n"):
         start, pos = pos, pos + len(line) + 1
         m = re.match(r"[ \t]*(?:(\d+)[.)]|[-*+])[ \t]+(\[[ xX]\][ \t]+)?", line)
         # A wrapped prose line that happens to begin "3. " is not a list item.
         if m and (not m.group(1) or m.group(1) == "1" or prev_blank or cur):
-            cur = ["task" if m.group(2) else "ordered" if m.group(1) else "bullet", start, start + len(line)]
+            colon = re.sub(r"[*_\s]+$", "", last).endswith(":")
+            if not in_list:
+                led_in = colon
+            in_list = True
+            cur = ["task" if m.group(2) else "ordered" if m.group(1) else "bullet", start, start + len(line),
+                   led_in or colon]
             items.append(cur)
         elif cur and line.strip() and not re.match(r"[ \t]*(?:#|\||>)", line):
             cur[2] = start + len(line)
         else:
             cur = None
+            if line.strip() and not line[:1] in " \t":
+                in_list = False     # an unindented paragraph ends the list
         prev_blank = not line.strip()
-    return [(k, s, e) for k, s, e in items]
+        if line.strip():
+            last = line
+    return [(k, s, e, led) for k, s, e, led in items]
 
 
 def step_text(raw: str) -> str:
@@ -437,10 +466,13 @@ def imperative(step: str) -> bool:
 def step_hits(src: str, cleaned: str) -> tuple[list[Hit], int]:
     """Hits for every step, and how many steps there were. Only steps are checked; prose never is."""
     hits, steps = [], 0
-    for kind, start, end in list_items(cleaned):
+    for kind, start, end, led_in in list_items(cleaned):
         st = step_text(src[start:end])
-        # Task items are always steps. A numbered item or a bullet is one only when it gives an
-        # instruction, so a numbered list of descriptions or history is not held to the step rules.
+        # Task items are always steps. A numbered item is one only when it gives an instruction, so a
+        # numbered list of descriptions or history is not held to the step rules. A bullet must also
+        # sit under a lead-in ending in ":", so changelog and PR bullets ("- Fix a crash when ...") are not steps.
+        if kind == "bullet" and not led_in:
+            continue
         if kind != "task" and not imperative(LEAD_CONDITION.sub("", st, count=1)):
             continue
         steps += 1
@@ -501,7 +533,7 @@ def scan(text: str, source: str, fiction: bool) -> Report:
             rep.hits.append(Hit("fiction-phrase", 2, f"Fiction slop phrase: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
     rep.stats = rhythm(cleaned)
     step_found, rep.stats["steps"] = step_hits(src, cleaned)
-    rep.hits += step_found
+    rep.advice = sorted(step_found, key=lambda h: (h.line, h.tier))
     kws = spec_keywords(cleaned)
     rep.stats["spec_keywords"] = len(kws)
     rep.stats["spec_keywords_present"] = bool(kws)
@@ -559,17 +591,29 @@ def print_report(rep: Report, summ: dict, limit: int) -> None:
         ref = rep.stats["reference"]
         print(f"   reference ({ref['label']}; report only): " + ", ".join(
             f"{k} human {v['human']} vs models {v['current_models']}" for k, v in ref.items() if k != "label"))
-    if not rep.hits:
-        return
-    print("   counts: " + "; ".join(f"T{d['tier']} {k} x{d['count']}" for k, d in summ["by_rule"].items()))
-    shown = 0
-    for tier in (1, 2, 3):
-        for h in (h for h in rep.hits if h.tier == tier):
-            if shown >= limit:
-                print(f"   ... {len(rep.hits) - shown} more (use --limit)")
-                return
-            print(f"   T{h.tier} L{h.line:<4} {h.desc}: {h.text}")
-            shown += 1
+    if rep.hits:
+        print("   counts: " + "; ".join(f"T{d['tier']} {k} x{d['count']}" for k, d in summ["by_rule"].items()))
+        print_hits(rep.hits, limit, tiered=True)
+    if rep.advice:
+        counts = advice_counts(rep)
+        print(f"   {ADVICE_LABEL}, not in the verdict: " + "; ".join(f"{k} x{n}" for k, n in counts.items()))
+        print_hits(rep.advice, limit, tiered=False)
+
+
+def advice_counts(rep: Report) -> dict:
+    counts: dict[str, int] = {}
+    for h in rep.advice:
+        counts[h.rule] = counts.get(h.rule, 0) + 1
+    return counts
+
+
+def print_hits(hits: list[Hit], limit: int, tiered: bool) -> None:
+    ordered = sorted(hits, key=lambda h: h.tier) if tiered else hits
+    for shown, h in enumerate(ordered):
+        if shown >= limit:
+            print(f"   ... {len(hits) - shown} more (use --limit)")
+            return
+        print(f"   {f'T{h.tier} ' if tiered else ''}L{h.line:<4} {h.desc}: {h.text}")
 
 
 def main() -> int:
@@ -613,7 +657,10 @@ def main() -> int:
             fidelity_errors = True
         if args.json:
             results.append({"source": name, "words": rep.words, **summ, "stats": rep.stats,
-                            "hits": [h.__dict__ for h in rep.hits], **({"fidelity": fid} if fid else {})})
+                            "hits": [h.__dict__ for h in rep.hits],
+                            "instruction_checks": {"label": ADVICE_LABEL, "counts": advice_counts(rep),
+                                                   "hits": [h.__dict__ for h in rep.advice]},
+                            **({"fidelity": fid} if fid else {})})
         else:
             print_report(rep, summ, args.limit)
             if fid:
