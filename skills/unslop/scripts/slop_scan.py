@@ -7,9 +7,12 @@ Usage:
   python slop_scan.py draft.md --json
   python slop_scan.py draft.md --max 8      # exit 1 if weighted density > 8 per 1k words
   python slop_scan.py story.txt --fiction   # also check fiction slop lists
+  python slop_scan.py --before draft_v1.md draft_v2.md   # also check what the rewrite dropped or added
 
 Code blocks, inline code, URLs, and front matter are ignored. Results are evidence
-for a human-quality review, not proof of AI authorship.
+for a human-quality review, not proof of AI authorship. The stats block, including
+the Graphite reference values, is reported for comparison and never changes the verdict,
+except the tier-3 uniform-rhythm hit (sentence-length SD < 6 over 15+ sentences).
 """
 from __future__ import annotations
 
@@ -75,8 +78,32 @@ RULES: list[tuple[str, int, str, str, int]] = [
     ("signpost", 1, "Signposted structure / recap",
      words(r"in conclusion", r"to sum up", r"in summary", r"in this (?:article|post|section|guide),? (?:we|I)(?:'ll| will)",
            r"as we(?:'ve| have) seen", r"key takeaways?"), re.I),
+    # Definition by contrast (Graphite 2026: 105-576x human). Tier 1 only where the clause both denies
+    # and asserts, i.e. reframes ("less like X and more like Y", "should not be confused with"); "is not
+    # just X, it is Y" is already its-not-x-its-y. A bare contrast that may be doing honest work is tier 2.
+    ("corrective-frame", 1, "Corrective framing / definition by contrast",
+     r"\bless (?:like )?(?:a|an) [^.!?\n]{1,40}?,? (?:and )?more (?:like )?|\bshould not be confused with\b", re.I),
+    ("importance-flag", 1, "Announcing importance instead of showing it",
+     r"\bmatters because\b|\b(?:this|the|that) (?:distinction|difference) matters\b|\bthis is (?:why|where)\b[^.!?\n]{0,60}?\bmatters\b"
+     r"|\babsolutely (?:essential|critical)\b", re.I),
     # Tier 2
-    ("dash", 2, "Em/en dash or spaced double hyphen", r"\u2014|(?<=\w)\s?\u2013\s?(?=[a-z])|\s--\s", 0),
+    ("contrast-frame", 2, "Contrast frame (rather than being..., not simply a...)",
+     r"\brather than (?:being|treated|treating|relying)\b|\bnot (?:simply|just|merely) (?:a|an)\b", re.I),
+    ("tradeoff-dodge", 2, "Benefit with no stated cost (without sacrificing...)",
+     r"\bwithout (?:sacrificing|compromising|losing|requiring)\b", re.I),
+    # Sentence-final ", <verb>ing ..." of 3+ words (Reinhart 2025: participial clauses 2-5x human). The
+    # named riders above are tier 1; this is the general shape. Prepositions ending in -ing, "using" and
+    # "depending" (instrumental, common in human technical prose), -ing nouns, lists ("reading, writing")
+    # and gerund subjects after an introductory clause are excluded in is_participial_tail().
+    ("participial-tail", 2, "Sentence-final participial tail",
+     r",\s+(?:thereby\s+|thus\s+)?([a-z]{3,}ing)\b([^.!?\n;:]*)[.!?](?=[\s\"')\]]|$)", 0),
+    # "How to" is excluded: it is common in human instructions.
+    ("wh-heading", 2, "Wh-heading (Why X Matters, What We Found)",
+     r"(?m)^#{1,6}[ \t]+\**(?:Why|What|How|When|Where)\b(?![ \t]+to\b)", 0),
+    ("announce-list", 2, "Compulsive counting / announce-then-list",
+     r"\b(?:here are|there are) (?:the )?(?:two|three|four|five) (?:\w+ )?(?:things|reasons|ways|keys?|lessons|takeaways)\b", re.I),
+    # Reported as density, flagged only above DASH_PER_1K (see scan()); the writer's own rate wins.
+    ("dash", 2, "Em/en dash density", r"\u2014|(?<=\w)\s?\u2013\s?(?=[a-z])|\s--\s", 0),
     ("triad", 3, "X, Y, and Z triad", r"(?<!, )\b\w+(?: \w+)?, \w+(?: \w+)?,? and \w+\b", 0),
     ("false-range", 2, "From X to Y (false range)", r"\bfrom [a-z]+(?: [a-z]+)? to [a-z]+(?: [a-z]+)?(?:,| and)", re.I),
     ("copula-dodge", 2, "Avoiding is/has (serves as, boasts)", words(r"serves as", r"stands as", r"functions as", r"acts as a", r"boasts"), re.I),
@@ -104,16 +131,53 @@ RULES: list[tuple[str, int, str, str, int]] = [
      words(r"the (?:implications|stakes|consequences) are (?:significant|high|real|profound)", r"the reasons are (?:structural|complex)"), re.I),
     ("curly-quote", 3, "Curly quotes", r"[\u201c\u201d\u2018\u2019]", 0),
 ]
+RULE_BY_ID = {r[0]: r for r in RULES}
+# A weaker rule does not fire where a stronger rule already matched the same words.
+SUPPRESSED_BY = {"contrast-frame": ("not-x-but-y", "its-not-x-its-y", "corrective-frame"),
+                 "participial-tail": ("ing-rider",)}
 
 VOCAB_A = [
-    "delve", "delves", "delving", "tapestry", "testament", "underscores", "underscore", "underscoring", "pivotal",
-    "intricate", "intricacies", "meticulous", "meticulously", "showcase", "showcases", "showcasing", "garner",
-    "garnered", "bolster", "bolstered", "foster", "fosters", "fostering", "interplay", "realm", "multifaceted",
+    "garner", "garnered", "foster", "fosters", "fostering", "interplay", "realm", "multifaceted",
+    "meticulous", "meticulously", "showcase", "showcases", "showcasing",
     "commendable", "noteworthy", "invaluable", "embark", "embarking", "beacon", "enduring", "vibrant", "bustling",
     "ever-evolving", "landscape", "navigate", "navigating", "unwavering", "profound", "resonate", "resonates",
     "elevate", "harness", "unleash", "seamless", "robust", "leverage", "leveraging", "streamline", "holistic",
     "paramount", "symphony", "mosaic", "cornerstone", "linchpin",
 ]
+# 2023-24 era words (GPT-4 / GPT-4o). Newer models have largely abandoned them: "delve" fell from 0.35%
+# to 0.02% of arXiv abstracts by 2026. Still reported, at tier 3, but they never count towards the
+# dense-cluster promotion, because their absence is no longer evidence of anything.
+VOCAB_ERA = [
+    "delve", "delves", "delving", "tapestry", "testament", "intricate", "intricacies", "pivotal",
+    "underscores", "underscore", "underscoring", "bolster", "bolstered",
+]
+DASH_PER_1K = 3.0       # Graphite 2026 human web-article rate is about 3.1 per 1k words
+UNIFORM_SD = 6.0        # sentence-length SD below this over UNIFORM_MIN sentences is a tier-3 hit
+UNIFORM_MIN = 15
+# Graphite "AI Tells" 2026, web articles. Shown for comparison only; never used for the verdict.
+REFERENCE = {
+    "label": "web-article baseline, Graphite 2026; genre-dependent",
+    "mean_word_letters": {"human": 4.9, "current_models": "5.2-5.7"},
+    "sentence_sd": {"human": 17.0, "current_models": "5.8-8.4"},
+    "sentence_skew": {"human": 1.10, "current_models": "0.24-0.45"},
+    "longest_sentence_words": {"human": 73.6, "current_models": "32-40"},
+    "parens_per_1k": {"human": 7.7, "current_models": "0.04-0.9"},
+}
+ING_EXCLUDE = set("""
+including according following regarding concerning considering excluding using depending assuming
+starting beginning ranging during nothing something anything everything thing string king ring spring
+bring morning evening ceiling building meeting setting heading pending remaining existing
+""".split())
+INTRO_WORDS = set("""
+if when whenever once because although though while after before unless since until as with without
+for in on at by from during given
+""".split())
+STOPWORDS = set("""
+a an the and or but of in on at to from by with for as is are was were be been being it its this that
+these those you your we our they their he she his her i my me not no if then than so do does did can
+will would should could may might must have has had just also very more most some any all each there
+here what which who when where why how into out up about over again too only own same such
+""".split())
 FICTION_WORDS = [
     "elara", "kael", "elias", "silas", "thorne", "lyra", "seraphina", "whispered", "murmured", "gaze", "flickered",
     "flickering", "shimmering", "etched", "crimson", "obsidian", "palpable", "unease", "newfound",
@@ -178,55 +242,138 @@ def snippet(text: str, start: int, end: int) -> str:
     return line if len(line) <= 140 else line[:137] + "..."
 
 
+def prose_lines(text: str) -> str:
+    """Blank headings, list items, tables and quotes, keeping line numbers."""
+    return "\n".join("" if re.match(r"\s*(?:#|[-*+]\s|\d+[.)]\s|\||>)", l) else l for l in text.splitlines())
+
+
+def sentences(text: str) -> list[tuple[str, int]]:
+    """(sentence, line) pairs from running prose only."""
+    prose = prose_lines(text)
+    out = []
+    for m in re.finditer(r"\S(?:[^.!?]|[.!?]+(?!\s|$))*?(?:[.!?]+(?=\s|$)|(?=\n[ \t]*\n)|\Z)", prose, re.S):
+        s = " ".join(m.group(0).split())
+        if s:
+            out.append((s, line_of(prose, m.start())))
+    return out
+
+
+def skewness(xs: list[int]) -> float:
+    m, sd = statistics.mean(xs), statistics.pstdev(xs)
+    return round(sum((x - m) ** 3 for x in xs) / len(xs) / sd ** 3, 2) if sd else 0.0
+
+
 def rhythm(text: str) -> dict:
-    prose = "\n".join("" if re.match(r"\s*(?:#|[-*+]\s|\d+[.)]\s|\||>)", l) else l for l in text.splitlines())
-    sents = [s for s in re.split(r"(?<=[.!?])\s+", prose) if len(s.split()) >= 1]
-    lens = [len(s.split()) for s in sents]
+    prose = prose_lines(text)
+    lens = [len(s.split()) for s, _ in sentences(text)]
     paras = [p for p in re.split(r"\n\s*\n", prose) if p.strip()]
     one_line = sum(1 for p in paras if len(re.findall(r"[.!?](?:\s|$)", p.strip())) <= 1 and len(p.split()) < 20)
+    toks = re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", text)
+    n = len(toks)
+    per1k = (lambda c: round(c / n * 1000, 1)) if n else (lambda c: 0.0)
     out = {"sentences": len(lens), "paragraphs": len(paras)}
     if len(lens) >= 5:
         mean = statistics.mean(lens)
         sd = statistics.pstdev(lens)
-        out.update(mean_sentence_words=round(mean, 1), sentence_length_cv=round(sd / mean, 2) if mean else 0)
+        out.update(mean_sentence_words=round(mean, 1), sentence_length_cv=round(sd / mean, 2) if mean else 0,
+                   sentence_sd=round(sd, 1), sentence_skew=skewness(lens), longest_sentence_words=max(lens))
     if paras:
         out["short_single_sentence_paragraph_ratio"] = round(one_line / len(paras), 2)
+    if n:
+        out["mean_word_letters"] = round(sum(len(re.sub(r"[^A-Za-z]", "", t)) for t in toks) / n, 2)
+        out["parens_per_1k"] = per1k(text.count("("))
+        out["contractions_per_1k"] = per1k(sum(1 for t in toks if re.search(r"[a-z]['\u2019](?:t|s|re|ve|ll|d|m)$", t, re.I)))
+        out["questions_per_1k"] = per1k(len(re.findall(r"\?(?=\s|$)", prose)))
+        out["dashes_per_1k"] = per1k(len(re.findall(RULE_BY_ID["dash"][3], text)))
+    out["reference"] = REFERENCE
     return out
+
+
+def is_participial_tail(text: str, m: re.Match) -> bool:
+    """Keep a ", <verb>ing ..." match only when it is a tail on a finished clause, not a list or a subject."""
+    word, tail = m.group(1), m.group(2)
+    if word in ING_EXCLUDE or len(word) < 5 or len((word + tail).split()) < 3:
+        return False
+    if re.search(r",\s*(?:and|or)\b", tail):            # "dispatch, reclaiming work, or retirement"
+        return False
+    start = max(text.rfind(". ", 0, m.start()), text.rfind("? ", 0, m.start()), text.rfind("! ", 0, m.start()),
+                text.rfind("\n\n", 0, m.start()), text.rfind(": ", 0, m.start()))
+    sentence = text[start + 2 if start >= 0 else 0:m.start()]
+    segment = sentence.split(",")[-1].split()
+    ing = lambda w: w.lower().endswith("ing") and w.lower() not in ING_EXCLUDE
+    if len(segment) <= 1 or ing(segment[0]) or ing(segment[-1]):
+        return False    # lists: "reading, writing", "approval, review, publishing", "summarising tests, reading"
+    first = re.sub(r"\W", "", sentence.split()[0]).lower()
+    # "If the trunk auto-deploys, merging is the deployment": the -ing word starts the main clause.
+    return not ("," not in sentence and first in INTRO_WORDS)
+
+
+def echo_fragments(text: str) -> list[Hit]:
+    """Sentences of four words or fewer that repeat a content word of the sentence before.
+
+    An overcorrection signal ("The cache is slow. Slow, always."): rhythm without information.
+    Reported only by fidelity.py, on rewrites, not by the plain scan."""
+    def stems(s: str) -> set[str]:
+        ws = [w for w in re.findall(r"[a-z][a-z'-]+", s.lower()) if w not in STOPWORDS and len(w) >= 3]
+        return {re.sub(r"(?:ing|ed|es|s)$", "", w) if len(w) > 5 else w for w in ws}
+    hits, sents = [], sentences(clean(text.replace("\r\n", "\n")))
+    for (prev, _), (s, line) in zip(sents, sents[1:]):
+        if len(s.split()) <= 4 and not s.endswith(("?", ":")) and stems(s) & stems(prev):
+            hits.append(Hit("echo-fragment", 2, "Echo fragment (short sentence repeating the last one)", line, s))
+    return hits
 
 
 def scan(text: str, source: str, fiction: bool) -> Report:
     cleaned = clean(text.lstrip("\ufeff").replace("\r\n", "\n"))
     norm = cleaned.replace("\u2019", "'").replace("\u2018", "'")
     rep = Report(source=source, words=len(re.findall(r"[A-Za-z][A-Za-z'-]*", cleaned)))
+    spans: dict[str, list[tuple[int, int]]] = {}
     for rid, tier, desc, pattern, flags in RULES:
         target = cleaned if rid in ("curly-quote",) else norm
         for m in re.finditer(pattern, target, flags):
             if rid == "triad" and target[target.rfind("\n", 0, m.start()) + 1:].lstrip().startswith("|"):
                 continue
+            if rid == "participial-tail" and not is_participial_tail(target, m):
+                continue
+            if any(s <= m.start() < e or m.start() <= s < m.end()
+                   for other in SUPPRESSED_BY.get(rid, ()) for s, e in spans.get(other, ())):
+                continue
+            spans.setdefault(rid, []).append(m.span())
             s = m.start() + len(m.group(0)) - len(m.group(0).lstrip(".!?\n\t "))
             rep.hits.append(Hit(rid, tier, desc, line_of(target, s), snippet(target, s, m.end())))
-    vocab_re = re.compile(words(*[re.escape(w) for w in VOCAB_A]), re.I)
-    for m in vocab_re.finditer(norm):
-        rep.hits.append(Hit("ai-vocab", 3, f"AI vocabulary: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
+    for rid, vocab, label in (("ai-vocab", VOCAB_A, "AI vocabulary"),
+                              ("ai-vocab-era", VOCAB_ERA, "AI vocabulary, 2023-24 era (historical signal)")):
+        for m in re.finditer(words(*[re.escape(w) for w in vocab]), norm, re.I):
+            rep.hits.append(Hit(rid, 3, f"{label}: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
     if fiction:
         for m in re.finditer(words(*FICTION_WORDS), norm, re.I):
             rep.hits.append(Hit("fiction-word", 3, f"Fiction slop word: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
         for m in re.finditer(words(*FICTION_PHRASES), norm, re.I):
             rep.hits.append(Hit("fiction-phrase", 2, f"Fiction slop phrase: {m.group(0).lower()}", line_of(norm, m.start()), snippet(norm, m.start(), m.end())))
-    rep.hits.sort(key=lambda h: (h.line, h.tier))
     rep.stats = rhythm(cleaned)
+    if rep.stats.get("dashes_per_1k", 0) <= DASH_PER_1K or len(spans.get("dash", ())) < 2:
+        rep.hits = [h for h in rep.hits if h.rule != "dash"]
+    else:
+        desc = f"Em/en dash density {rep.stats['dashes_per_1k']}/1k (>{DASH_PER_1K:g}; the writer's own rate wins)"
+        rep.hits = [Hit(h.rule, h.tier, desc, h.line, h.text) if h.rule == "dash" else h for h in rep.hits]
+    sd = rep.stats.get("sentence_sd")
+    if sd is not None and sd < UNIFORM_SD and rep.stats["sentences"] >= UNIFORM_MIN:
+        rep.hits.append(Hit("uniform-rhythm", 3, "Uniform rhythm (sentence-length SD < 6)", 1,
+                            f"sentence-length SD {sd} over {rep.stats['sentences']} sentences"))
+    rep.hits.sort(key=lambda h: (h.line, h.tier))
     return rep
 
 
 def summarize(rep: Report) -> dict:
     by_rule: dict[str, dict] = {}
     for h in rep.hits:
-        key = "ai-vocab" if h.rule == "ai-vocab" else h.rule
-        d = by_rule.setdefault(key, {"tier": h.tier, "desc": h.desc if key != "ai-vocab" else "AI vocabulary", "count": 0})
+        key = h.rule
+        desc = h.desc.split(":")[0] if key.startswith("ai-vocab") else h.desc
+        d = by_rule.setdefault(key, {"tier": h.tier, "desc": desc, "count": 0})
         d["count"] += 1
     vocab = by_rule.get("ai-vocab")
     if vocab and rep.words and vocab["count"] / rep.words * 1000 >= 6:
-        vocab["tier"] = 2  # a dense cluster is stronger evidence than scattered words
+        vocab["tier"] = 2  # a dense cluster is stronger evidence than scattered words; era words never promote
     weighted = sum(WEIGHTS[d["tier"]] * d["count"] for d in by_rule.values())
     density = weighted / rep.words * 1000 if rep.words else 0.0
     if density < 4:
@@ -254,7 +401,10 @@ def print_report(rep: Report, summ: dict, limit: int) -> None:
     for w in summ["warnings"]:
         print(f"   ! {w}")
     if rep.stats:
-        print("   rhythm: " + ", ".join(f"{k}={v}" for k, v in rep.stats.items()))
+        print("   rhythm: " + ", ".join(f"{k}={v}" for k, v in rep.stats.items() if k != "reference"))
+        ref = rep.stats["reference"]
+        print(f"   reference ({ref['label']}; report only): " + ", ".join(
+            f"{k} human {v['human']} vs models {v['current_models']}" for k, v in ref.items() if k != "label"))
     if not rep.hits:
         return
     print("   counts: " + "; ".join(f"T{d['tier']} {k} x{d['count']}" for k, d in summ["by_rule"].items()))
@@ -275,6 +425,8 @@ def main() -> int:
     ap.add_argument("--fiction", action="store_true", help="include fiction slop words/phrases")
     ap.add_argument("--limit", type=int, default=60, help="max hits to print per file")
     ap.add_argument("--max", type=float, default=None, help="exit 1 if any file exceeds this weighted density per 1k words")
+    ap.add_argument("--before", metavar="FILE", help="earlier draft: also run the fidelity check (fidelity.py) "
+                    "against each scanned file; exit 2 if it finds errors")
     args = ap.parse_args()
 
     inputs: list[tuple[str, str]] = []
@@ -290,20 +442,31 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     failed = False
+    fidelity_errors = False
+    before_text = None
+    if args.before:
+        import fidelity  # lives beside this script
+        with open(args.before, encoding="utf-8", errors="replace") as fh:
+            before_text = fh.read()
     results = []
     for name, text in inputs:
         rep = scan(text, name, args.fiction)
         summ = summarize(rep)
         if args.max is not None and summ["per_1k_words"] > args.max:
             failed = True
+        fid = fidelity.compare(before_text, text) if before_text is not None else None
+        if fid and fid["summary"]["errors"]:
+            fidelity_errors = True
         if args.json:
             results.append({"source": name, "words": rep.words, **summ, "stats": rep.stats,
-                            "hits": [h.__dict__ for h in rep.hits]})
+                            "hits": [h.__dict__ for h in rep.hits], **({"fidelity": fid} if fid else {})})
         else:
             print_report(rep, summ, args.limit)
+            if fid:
+                print(fidelity.render(fid, args.before, name))
     if args.json:
         print(json.dumps(results if len(results) > 1 else results[0], indent=2, ensure_ascii=False))
-    return 1 if failed else 0
+    return 2 if fidelity_errors else 1 if failed else 0
 
 
 if __name__ == "__main__":
