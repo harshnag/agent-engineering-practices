@@ -16,10 +16,11 @@ except the tier-3 uniform-rhythm hit (sentence-length SD < 6 over 15+ sentences)
 
 Steps get four extra checks (step-too-long, step-semicolon, step-two-instructions,
 step-condition-last), from ASD-STE100 rules on procedures. There is no option for them:
-they run on every item that is a step and on nothing else. A step is an ordered-list
-item, a task-list item ("- [ ] ..."), or a bullet whose first word is a bare imperative
-verb from STEP_VERBS. Long sentences, semicolons and uppercase BCP 14 keywords (MUST,
-SHOULD, MAY, ...) across the whole text are counted in the stats only.
+they run on every item that is a step and on nothing else. A step is a task-list item
+("- [ ] ..."), or a numbered or bulleted item whose first word, after any leading
+"If/When/Unless ...," clause, is a bare imperative verb from STEP_VERBS. Long sentences,
+semicolons and uppercase BCP 14 keywords (MUST, SHOULD, MAY, ...) across the whole text
+are counted in the stats only.
 """
 from __future__ import annotations
 
@@ -210,6 +211,7 @@ fetch clone tag note mark enable disable configure call reply report tell wait r
 revert apply approve publish release upload download attach drop kill schedule submit sync watch look
 leave put give take choose pick skip print export import load reload refresh clear reset rebase squash
 fix define pin unpin grant revoke rotate generate compile lint follow repeat compare ensure avoid prefer
+drain
 do don't never always
 """.split())
 # "Test results are stored", "Release notes have": a noun, not a verb, when one of these comes next.
@@ -217,6 +219,8 @@ NOT_AFTER_VERB = set("is are was were has have had will can must should may migh
 STEP_MAX_WORDS = 20     # ASD-STE100 rule 5.1, procedures
 LONG_SENTENCE = 25      # rule 6.3, descriptions; whole-text stats only
 SUBORDINATORS = r"(?:if|when|whenever|once|after|before|while|until|unless|as soon as)\b"
+# "If the build fails, then rerun it": a numbered item is tested for its verb after this lead-in.
+LEAD_CONDITION = re.compile(r"^(?:if|when|unless)\b[^,]*,\s*(?:then\s+)?", re.I)
 # "Check if the port is open" asks whether; "Restart it if needed" is a stock tail, not a condition to read first.
 COND_NOT_AFTER = set("check ask confirm verify test record note see know decide say tell find learn show log report".split())
 COND_STOCK_TAIL = re.compile(r"(?:if|when) (?:needed|necessary|required|any|so|not|possible|applicable|present)\W*$", re.I)
@@ -435,7 +439,9 @@ def step_hits(src: str, cleaned: str) -> tuple[list[Hit], int]:
     hits, steps = [], 0
     for kind, start, end in list_items(cleaned):
         st = step_text(src[start:end])
-        if kind == "bullet" and not imperative(st):
+        # Task items are always steps. A numbered item or a bullet is one only when it gives an
+        # instruction, so a numbered list of descriptions or history is not held to the step rules.
+        if kind != "task" and not imperative(LEAD_CONDITION.sub("", st, count=1)):
             continue
         steps += 1
         line, shown = line_of(src, start), " ".join(src[start:end].split())
@@ -446,7 +452,7 @@ def step_hits(src: str, cleaned: str) -> tuple[list[Hit], int]:
             hits.append(Hit("step-too-long", 2, f"Step sentence over {STEP_MAX_WORDS} words ({longest})", line, shown))
         # A semicolon that ends the item ("- record the file;") is list punctuation, not a joined sentence.
         if ";" in re.sub(r"&#?\w+;|;\s*(?:(?:and|or)\s*)?$", "", st):
-            hits.append(Hit("step-semicolon", 2, "Semicolon in a step", line, shown))
+            hits.append(Hit("step-semicolon", 3, "Semicolon in a step", line, shown))
         for m in re.finditer(r"(?:\band then|,\s*then|;)\s+([A-Za-z']+)", st, re.I):
             clause = re.split(r"(?<=[.!?:])\s+", st[:m.start()])[-1]
             in_condition = re.match(SUBORDINATORS, clause, re.I) and "," not in clause   # "If it fails, then rerun"

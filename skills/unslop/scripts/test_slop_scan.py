@@ -64,8 +64,11 @@ CASES = {
                        "for the banner to appear.\n")],
     "step-semicolon": [("- Stop the server; it holds the lock.\n", "- Stop the server with `kill -s TERM; wait`.\n"),
                        ("- [ ] notes drafted; reviewed\n", "The server stopped; the lock was released.\n"),
-                       ("1. The result is stored; nobody reads it.\n", "- Test results are stored; nobody reads them.\n"),
-                       ("Steps:\n\n1. Drain it.\n2. Stop it; wait.\n", "The limit is\n3. Then; it stops.\n"),
+                       ("1. If the queue is empty, restart the worker; it holds the lock.\n",
+                        "1. The result is stored; nobody reads it.\n"),
+                       ("1. If the build fails, then rerun it; it is safe.\n",
+                        "- Test results are stored; nobody reads them.\n"),
+                       ("Steps:\n\n1. Drain it.\n2. Stop it; wait.\n", "The limit is\n3. Stop it; then wait.\n"),
                        ("- Stop the server; it holds the lock.\n", "Before a merge:\n\n- record the file;\n- run the tests; and\n- ask for review.\n")],
     "step-two-instructions": [("1. Stop the server and then delete the cache.\n", "1. If the build fails, then rerun it.\n"),
                               ("- Run the tests, then push the branch.\n", "- Run the tests, then the linter.\n")],
@@ -74,6 +77,8 @@ CASES = {
                             ("- Do not push unless the build is green.\n", "- Restart the worker if needed.\n"),
                             ("1. Restart the worker if the queue is empty.\n", "The worker restarts if the queue is empty.\n"),
                             ("2. Restart the worker if the queue is empty.\n", "1. The worker restarts if the queue is empty.\n"),
+                            ("- [ ] Restart the worker if the queue is empty.\n",
+                             "- [ ] The worker restarts if the queue is empty.\n"),
                             ("- Write the tests if the behavior changed.\n",
                              "- Write tests that would fail if the behavior broke.\n")],
 }
@@ -166,9 +171,16 @@ class Stats(unittest.TestCase):
         self.assertEqual(rules("1. You should restart it. It may fail and could hang.\n"), set())
 
     def test_step_count(self):
-        text = ("1. Drain it.\n2. Stop it.\n\n- Run the tests.\n- Runs nightly.\n- Test results are kept.\n"
-                "- [x] notes drafted\n\nThe limit is\n3. Then it stops.\n")
-        self.assertEqual(slop_scan.scan(text, "t", False).stats["steps"], 4)
+        text = ("1. Drain it.\n2. Stop it.\n3. If it hangs, kill it.\n4. The job then exits.\n\n- Run the tests.\n"
+                "- Runs nightly.\n- Test results are kept.\n- [x] notes drafted\n\nThe limit is\n3. Then it stops.\n")
+        self.assertEqual(slop_scan.scan(text, "t", False).stats["steps"], 5)
+
+    def test_numbered_descriptions_are_not_steps(self):
+        history = ("1. The first fix moved the lock into the database, because the file lock was lost on every "
+                   "restart; it held for a week.\n")
+        self.assertEqual(rules(history), set())
+        self.assertEqual(slop_scan.scan(history, "t", False).stats["steps"], 0)
+        self.assertEqual(slop_scan.scan("- [ ] notes drafted; reviewed\n", "t", False).hits[0].tier, 3)
 
 
 class Cli(unittest.TestCase):
