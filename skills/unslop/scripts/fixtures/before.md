@@ -1,0 +1,5 @@
+# Upload retries
+
+The ingest service retries failed uploads up to 5 times, with a 30-second delay between attempts. According to the Platform Team, retries must not exceed 10 minutes in total, because longer windows hide outages. Version 2.4.1, released on 2026-03-14, cut the default batch size from 1,000 to 500 records.
+
+Uploads larger than 2 GB are probably rejected by the proxy, so clients should split them first. Set `MAX_RETRIES` in `config/ingest.yaml` to change the limit; the full reference is at https://docs.example.com/ingest/retries. When it refuses a request, the proxy logs the message "payload too large". Most failures come from expired tokens, not from network errors. If a token expires mid-upload, the client may refresh it once and resume. Each retry writes one log line with its attempt number, and an alert fires after 3 consecutive failures. Retried uploads keep their original request ID, so duplicates can be detected downstream. Operators must never delete the dead-letter queue by hand.
