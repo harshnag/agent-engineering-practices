@@ -43,9 +43,9 @@ In a specification, leave every keyword exactly as written, case included. You m
 
 ## Text for readers outside the field
 
-Documents for clients, practices, customers or non-native readers:
+Documents for clients, customers, non-specialist staff or non-native readers:
 
-- Define a technical term or acronym the first time it appears, in a few words: "a BAA (the contract that lets a vendor hold health data)". Don't define product names or common standards.
+- Define a technical term or acronym the first time it appears, in a few words: "an SLA (the contract that says how much downtime is allowed)". Don't define product names or common standards.
 - Prefer short sentences and common words where a choice exists, but keep the facts and the caveats. Plain does not mean vague.
 - Contractions are fine for native readers and worth avoiding for non-native readers and text that will be translated.
 
