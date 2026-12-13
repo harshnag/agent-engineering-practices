@@ -5,6 +5,7 @@ The fixture is a fictional technical paragraph (fixtures/before.md) and a faithf
 (fixtures/faithful.md). Each mutation below changes one fact in the faithful rewrite; the test
 asserts the checker reports it in the right class at the right severity.
 """
+import glob
 import io
 import os
 import sys
@@ -146,6 +147,79 @@ class Options(unittest.TestCase):
         finally:
             sys.stdout = old
             devnull.close()
+
+
+class ReviewRegressions(unittest.TestCase):
+    """Cases from the first independent review; each failed before the fix."""
+
+    def errors(self, before, after):
+        return fidelity.compare(before, after)["summary"]["errors"]
+
+    def test_every_markdown_file_matches_itself(self):
+        root = os.environ.get("UNSLOP_REPO_ROOT") or HERE    # set it when running a copy outside the repo
+        while not os.path.exists(os.path.join(root, ".git")):
+            parent = os.path.dirname(root)
+            self.assertNotEqual(parent, root, "repository root not found; set UNSLOP_REPO_ROOT")
+            root = parent
+        files = glob.glob(os.path.join(root, "**", "*.md"), recursive=True)
+        self.assertGreater(len(files), 10)
+        for path in files:
+            with io.open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            s = fidelity.compare(text, text)["summary"]
+            self.assertEqual((s["errors"], s["warnings"]), (0, 0), path)
+
+    def test_negation_flip_without_content_words(self):
+        res = fidelity.compare("Run the job. It has not.\n", "Run the job. It has.\n")
+        self.assertEqual(findings(res, "negation", "changed")[0]["severity"], "error")
+
+    def test_table_separators_and_rules_are_not_sentences(self):
+        doc = fidelity.Doc("| a | b |\n|---|:--:|\n| 1 | 2 |\n\n***\n")
+        self.assertEqual([s["text"] for s in doc.sents], ["a | b |", "1 | 2 |"])
+
+    def test_rewrapped_quote_is_kept_and_changed_quote_is_not(self):
+        before = 'He said "the cache is\nwarm" twice.\n'
+        self.assertEqual(fidelity.compare(before, 'He said "the cache is warm" twice.\n')["classes"]["quotes"]["dropped"], [])
+        self.assertTrue(findings(fidelity.compare(before, 'He said "the cache is\ncold" twice.\n'), "quotes", "dropped"))
+
+    def test_number_at_start_of_wrapped_line_is_a_number(self):
+        self.assertGreater(self.errors("The limit is\n3. Then it stops.\n", "The limit is\n4. Then it stops.\n"), 0)
+        self.assertEqual(self.errors("Steps:\n\n1. Stop it.\n2. Start it.\n", "Steps:\n\n1. Stop it.\n2. Start it.\n"), 0)
+
+    def test_inserted_list_item_does_not_shift_numbers(self):
+        res = fidelity.compare("Steps:\n\n1. Stop it.\n2. Start it.\n", "Steps:\n\n1. Drain it.\n2. Stop it.\n3. Start it.\n")
+        self.assertNotIn("numbers", {c for c, e in res["classes"].items() if any(e[k] for k in fidelity.KINDS)})
+
+    def test_moved_sentence_without_content_words_is_kept(self):
+        s = fidelity.compare("It has not. Run the job now.\n", "Run the job now. It has not.\n")["summary"]
+        self.assertEqual((s["errors"], s["warnings"]), (0, 0))
+
+    def test_letter_digit_tokens_are_identifiers(self):
+        for before, after, item in (("Use the v2 API.", "Use the v3 API.", "v2"), ("Watch p99 latency.", "Watch p95 latency.", "p99")):
+            got = findings(fidelity.compare(before, after), "identifiers", "dropped")
+            self.assertEqual([(f["item"], f["severity"]) for f in got], [(item, "error")])
+
+    def test_sign_is_part_of_the_number(self):
+        self.assertGreater(self.errors("Set the offset to -5.\n", "Set the offset to 5.\n"), 0)
+
+    def test_swap_inside_a_sentence(self):
+        res = fidelity.compare("Keep 3 replicas and 5 backups.\n", "Keep 5 replicas and 3 backups.\n")
+        got = findings(res, "numbers", "changed")
+        self.assertEqual(got[0]["severity"], "error")
+        self.assertIn("3 replica", got[0]["item"])
+        self.assertIn("5 replica", got[0]["item"])
+
+    def test_swap_across_sentences_hidden_from_the_document_bag(self):
+        res = fidelity.compare("Start 3 workers. Keep 5 replicas.\n", "Start 5 workers. Keep 3 replicas.\n")
+        self.assertEqual(len(findings(res, "numbers", "changed")), 2)
+
+    def test_added_claim_and_added_condition_are_errors(self):
+        res = fidelity.compare("Restart the job.\n", "Restart the job. It also clears the cache.\n")
+        self.assertEqual(findings(res, "claims", "added")[0]["severity"], "error")
+        res = fidelity.compare("The job restarts.\n", "The job restarts if the disk is full.\n")
+        self.assertEqual(findings(res, "connectives", "added")[0]["severity"], "error")
+        res = fidelity.compare(BEFORE, FAITHFUL)       # "so" rewritten as "because" stays a warning
+        self.assertEqual([f["severity"] for f in findings(res, "connectives", "added")], ["warn"])
 
 
 class OwnTells(unittest.TestCase):

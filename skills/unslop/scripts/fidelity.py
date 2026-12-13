@@ -19,6 +19,7 @@ It checks surface facts, not meaning. Standard library only, deterministic, no n
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import re
 import sys
@@ -36,9 +37,12 @@ CUT, GROWTH = 0.6, 1.2
 CLASSES = {
     "numbers": (ERR, ERR), "dates": (ERR, ERR), "identifiers": (ERR, WARN), "entities": (WARN, ERR),
     "quotes": (ERR, ERR), "attribution": (ERR, ERR), "negation": (ERR, ERR), "modals": (WARN, WARN),
-    "quantifiers": (WARN, WARN), "hedges": (WARN, WARN), "connectives": (WARN, WARN),
-    "claims": (WARN, WARN), "length": (WARN, WARN), "own_tells": (WARN, WARN),
+    "quantifiers": (WARN, WARN), "hedges": (WARN, WARN), "connectives": (WARN, ERR),
+    "claims": (WARN, ERR), "length": (WARN, WARN), "own_tells": (WARN, WARN),
 }
+# An added connective is an error only when its family grows: "so" rewritten as "because" is a warning.
+CONNECTIVE_FAMILY = {"if": "conditional", "unless": "conditional", "when": "conditional", "whenever": "conditional",
+                     "otherwise": "conditional"}
 STOP = slop_scan.STOPWORDS
 MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split())}
 NUM_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve "
@@ -51,8 +55,9 @@ UNITS = (r"%|percent\b|per cent\b|ms\b|milliseconds?|secs?\b|seconds?|s\b|mins?\
          r"weeks?|months?|years?|[kmgt]i?b\b|bytes?|records?|rows?|requests?|users?|attempts?|retries|times\b|x\b|"
          r"items?|lines?|words?|files?|nodes?|servers?|connections?|tokens?|steps?|people|percentage points?")
 NUM_RE = re.compile(
-    rf"(?<![\w.,/])(?:(\d{{1,3}}(?:,\d{{3}})+|\d+)(\.\d+)?(st|nd|rd|th)?|({'|'.join(NUM_WORDS)}))"
-    rf"(?:\s?(k|bn|thousand|million|billion)\b)?(?:\s?-?\s?({UNITS}))?(?![\w])", re.I)
+    rf"(?<![\w.,/])(?:(?P<sign>(?<![\w)])[-+\u2212](?=\d))?(?P<int>\d{{1,3}}(?:,\d{{3}})+|\d+)(?P<frac>\.\d+)?"
+    rf"(?P<ord>st|nd|rd|th)?|(?P<word>{'|'.join(NUM_WORDS)}))"
+    rf"(?:\s?(?P<mult>k|bn|thousand|million|billion)\b)?(?:\s?-?\s?(?P<unit>{UNITS}))?(?![\w])", re.I)
 MONTH_RE = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
             r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)")
 NEG_RE = re.compile(r"\b(?:not|never|no|none|nothing|nobody|neither|nor|without|cannot|unless)\b|n't\b|\bfail(?:s|ed)? to\b", re.I)
@@ -94,16 +99,44 @@ def content_words(s: str) -> set[str]:
 
 def number_key(m: re.Match) -> tuple[str, str]:
     """('value', 'unit') with "1,000", "1000" and "1k" equal and units in one spelling."""
-    if m.group(4):
-        val = float(NUM_WORDS[m.group(4).lower()])
+    if m.group("word"):
+        val = float(NUM_WORDS[m.group("word").lower()])
     else:
-        val = float(m.group(1).replace(",", "") + (m.group(2) or ""))
-    if m.group(5):
-        val *= MULT[m.group(5).lower()]
-    unit = (m.group(6) or "").lower()
+        val = float(m.group("int").replace(",", "") + (m.group("frac") or ""))
+    if m.group("mult"):
+        val *= MULT[m.group("mult").lower()]
+    unit = (m.group("unit") or "").lower()
     unit = UNIT_ALIAS.get(unit, UNIT_ALIAS.get(unit.rstrip("s"), unit if len(unit) <= 2 else unit.rstrip("s")))
     v = str(int(val)) if val == int(val) else repr(round(val, 6))
-    return v + ((m.group(3) or "").lower()), unit
+    sign = (m.group("sign") or "").replace("\u2212", "-")
+    return sign + v + ((m.group("ord") or "").lower()), unit
+
+
+def starts_block(line: str, prev: str) -> bool:
+    """A Markdown line that cannot continue the paragraph above it."""
+    if re.match(r"[ \t]*(?:#|[-*+]\s|\||>)", line):
+        return True
+    m = re.match(r"[ \t]*(\d+)[.)]\s", line)
+    # An ordered-list marker only starts a block after a list line or indent, or when it is "1."; a
+    # wrapped line of prose that happens to begin "3. " is still prose.
+    return bool(m and (m.group(1) == "1" or prev[:1] in " \t" or re.match(r"[ \t]*(?:[-*+]|\d+[.)])\s", prev)))
+
+
+def blocks(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each paragraph, heading, list item, table row or quote line."""
+    out, cur, pos, prev = [], None, 0, ""
+    for line in text.split("\n"):
+        start, pos = pos, pos + len(line) + 1
+        if not line.strip():
+            cur, prev = None, line
+            continue
+        if cur is None or starts_block(line, prev):
+            cur = [start, start + len(line)]
+            out.append(cur)
+        else:
+            cur[1] = start + len(line)
+        prev = line
+    return [tuple(b) for b in out]
 
 
 class Doc:
@@ -116,7 +149,10 @@ class Doc:
         # version number cannot swallow the full stop that ends its sentence.
         self.skel = re.sub(FENCE, lambda m: blank(m.group(0)), self.work)
         self.skel = re.sub(r"`[^`\n]+`", lambda m: "x" * len(m.group(0)), self.skel)
+        self.blocks = blocks(self.skel)
+        self.heads = {s + len(self.skel[s:e]) - len(self.skel[s:e].lstrip()) for s, e in self.blocks}
         self.items: dict[str, list[tuple[str, str, int]]] = {c: [] for c in CLASSES}
+        self.nums: list[tuple[int, str, str]] = []     # (pos, key, the word the number counts)
         self.units = self._units()
         self._extract()
         self.sents = self._sentences()
@@ -135,6 +171,13 @@ class Doc:
     def _extract(self) -> None:
         ident = "identifiers"
         self.take(ident, FENCE, key=lambda m: "code:" + m.group(2).strip())
+        # Fold hard-wrapped lines inside each block so a quote, name or date can cross a line break.
+        w = list(self.work)
+        for s, e in self.blocks:
+            for i in range(s, e):
+                if w[i] == "\n":
+                    w[i] = " "
+        self.work = "".join(w)
         self.take(ident, r"`([^`\n]+)`", key=lambda m: m.group(1))
         self.take(ident, r"\]\(\s*<?([^)\s>]+)[^)]*\)", key=lambda m: m.group(1).rstrip("/"))
         self.take(ident, r"(?:https?://|www\.)[^\s)>\]\"']*[^\s)>\]\"'.,;:]", key=lambda m: m.group(0).rstrip("/"))
@@ -143,6 +186,7 @@ class Doc:
                          r"\b[\w-]+\.(?:py|md|json|ya?ml|toml|txt|js|ts|sh|ps1|cfg|ini|csv|html|go|rs|sql|lock)\b")
         self.take(ident, r"(?<![\w-])(?:--[A-Za-z][\w-]+|-[A-Za-z])(?![\w-])")
         self.take(ident, r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b")
+        self.take(ident, r"\b[A-Za-z]+\d+[A-Za-z0-9]*\b")      # v2, p99, H1
         self.take("attribution", r"\[\d+(?:[,\u2013-]\s?\d+)*\]|\[\^[\w-]+\]")
         self.take("attribution", r"\(([A-Z][\w'-]+(?: et al\.)?(?: (?:and|&) [A-Z][\w'-]+)?),? (\d{4}[a-z]?)\)",
                   key=lambda m: f"{m.group(1)} {m.group(2)}".lower())
@@ -159,13 +203,17 @@ class Doc:
                                 + (f"-{int(m.group(1) or m.group(3)):02d}" if (m.group(1) or m.group(3)) else ""))
         self.take("dates", rf"\b(?:1[6-9]|20)\d{{2}}s?\b(?!\s?(?:{UNITS}))", flags=re.I)
         for m in NUM_RE.finditer(self.work):
-            word = m.group(4)
-            if word and (word.lower() in ("one", "zero") and not m.group(6)):
+            word = m.group("word")
+            if word and (word.lower() in ("one", "zero") and not m.group("unit")):
                 continue
-            if self.work[m.end():m.end() + 1] in ".)" and not self.work[self.work.rfind("\n", 0, m.start()) + 1:m.start()].strip():
+            if m.start() in self.heads and self.work[m.end():m.end() + 1] in ".)":
                 continue    # an ordered-list marker, not a fact
             v, unit = number_key(m)
-            self.add("numbers", f"{v} {unit}".strip(), m.group(0).strip(), m.start())
+            key = f"{v} {unit}".strip()
+            self.add("numbers", key, m.group(0).strip(), m.start())
+            after = re.split(r"[.!?;:,()]", self.work[m.end():m.end() + 40], maxsplit=1)[0].split()[:2]
+            counted = next((stem(x.lower()) for x in after if x.isalpha() and x.lower() not in STOP), "")
+            self.nums.append((m.start(), key, counted))
         self.take("quotes", r"\"([^\"\n]{2,200})\"|\u201c([^\u201d\n]{2,200})\u201d",
                   key=lambda m: " ".join((m.group(1) or m.group(2)).split()).strip(".,"), keep=True)
         self._entities()
@@ -202,8 +250,8 @@ class Doc:
     def _units(self):
         """(start, end, is_heading) for each sentence-sized unit of the text."""
         out = []
-        for blk in re.finditer(r"[^\n]*\S[^\n]*(?:\n(?![ \t]*(?:#|[-*+]\s|\d+[.)]\s|\||>)|[ \t]*(?:\n|\Z))[^\n]+)*", self.skel):
-            text, base = blk.group(0), blk.start()
+        for start, end in self.blocks:
+            text, base = self.skel[start:end], start
             heading = bool(re.match(r"[ \t]*#", text))
             mk = re.match(r"[ \t]*(?:#{1,6}|[-*+]|\d+[.)]|>|\|)?[ \t]*", text)
             s = mk.end()
@@ -215,15 +263,16 @@ class Doc:
                 s = b.end()
             if text[s:].strip():
                 out.append((base + s, base + len(text), heading))
-        return [(a, b, h) for a, b, h in out if self.skel[a:b].strip()]
+        return [(a, b, h) for a, b, h in out if re.search(r"[A-Za-z0-9]", self.skel[a:b])]   # not "|---|" or "***"
 
     def _sentences(self) -> list[dict]:
         sents = []
         for a, b, _ in self.units:
             w = self.work[a:b]
             modal = Counter(STRENGTH[k] for k, rx in MODAL_RE.items() for _ in rx.finditer(w))
-            sents.append({"start": a, "end": b, "line": self.raw.count("\n", 0, a) + 1,
-                          "text": " ".join(self.raw[a:b].replace("**", "").split()),
+            text = " ".join(self.raw[a:b].replace("**", "").split())
+            sents.append({"start": a, "end": b, "line": self.raw.count("\n", 0, a) + 1, "text": text,
+                          "key": text.lower(), "nums": [(k, c) for p, k, c in self.nums if a <= p < b],
                           "cw": content_words(w), "negation": len(NEG_RE.findall(w)), "modals": modal,
                           **{c: Counter(x.lower() for x in rx.findall(w)) for c, rx in MARKERS.items()}})
         return sents
@@ -243,32 +292,61 @@ def jaccard(a: set, b: set) -> float:
 
 
 def align(bs: list[dict], as_: list[dict]) -> list[tuple[list[int], list[int]]]:
-    """Connected groups of before and after sentences; merges and splits give one-to-many groups."""
-    parent = {("b", i): ("b", i) for i in range(len(bs))}
-    parent.update({("a", j): ("a", j) for j in range(len(as_))})
+    """Groups of before and after sentences, in four passes.
+
+    1. Identical sentences pair first, in order, wherever they are, so a moved sentence is kept.
+    2. Edited sentences pair by content words; merges and splits give one-to-many groups.
+    3. What is left pairs by position inside each changed stretch, so "It has not." against "It has."
+       is still compared even though neither has a content word.
+    4. Anything still alone is a dropped or an added claim.
+    """
+    pb, pa, groups = set(), set(), []
+
+    def pair(bi, ai):
+        groups.append((sorted(bi), sorted(ai)))
+        pb.update(bi), pa.update(ai)
+    ops = difflib.SequenceMatcher(None, [s["key"] for s in bs], [s["key"] for s in as_], autojunk=False).get_opcodes()
+    waiting: dict = {}
+    for j, s in enumerate(as_):
+        if j not in pa:
+            waiting.setdefault(s["key"], []).append(j)
+    for i, s in enumerate(bs):
+        if i not in pb and waiting.get(s["key"]):
+            pair([i], [waiting[s["key"]].pop(0)])
+    ub = [i for i in range(len(bs)) if i not in pb]
+    ua = [j for j in range(len(as_)) if j not in pa]
+    parent = {("b", i): ("b", i) for i in ub}
+    parent.update({("a", j): ("a", j) for j in ua})
 
     def find(x):
         while parent[x] != x:
             parent[x] = parent[parent[x]]
             x = parent[x]
         return x
-    for i, b in enumerate(bs):
-        for j, a in enumerate(as_):
-            small = min(len(b["cw"]), len(a["cw"]))
-            if small >= 3 and len(b["cw"] & a["cw"]) / small >= SPLIT_MIN:
+    for i in ub:
+        for j in ua:
+            small = min(len(bs[i]["cw"]), len(as_[j]["cw"]))
+            if small >= 3 and len(bs[i]["cw"] & as_[j]["cw"]) / small >= SPLIT_MIN:
                 parent[find(("b", i))] = find(("a", j))
-    for side, xs, ys in (("b", bs, as_), ("a", as_, bs)):
-        other = "a" if side == "b" else "b"
-        for i, x in enumerate(xs):
-            if not ys:
-                break
-            score, j = max((jaccard(x["cw"], y["cw"]), -j) for j, y in enumerate(ys))
-            if score >= ALIGN_MIN:
-                parent[find((side, i))] = find((other, -j))
-    groups: dict = {}
+    for side, xs, ys, other in (("b", ub, ua, "a"), ("a", ua, ub, "b")):
+        mine, theirs = (bs, as_) if side == "b" else (as_, bs)
+        for i in xs:
+            if ys:
+                score, j = max((jaccard(mine[i]["cw"], theirs[y]["cw"]), -y) for y in ys)
+                if score >= ALIGN_MIN:
+                    parent[find((side, i))] = find((other, -j))
+    comps: dict = {}
     for node in parent:
-        groups.setdefault(find(node), ([], []))[0 if node[0] == "b" else 1].append(node[1])
-    return sorted(((sorted(b), sorted(a)) for b, a in groups.values()), key=lambda g: (g[0] or [1e9], g[1]))
+        comps.setdefault(find(node), ([], []))[0 if node[0] == "b" else 1].append(node[1])
+    for bi, ai in comps.values():
+        if bi and ai:
+            pair(bi, ai)
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "replace":
+            for i, j in zip([i for i in range(i1, i2) if i not in pb], [j for j in range(j1, j2) if j not in pa]):
+                pair([i], [j])
+    groups += [([i], []) for i in range(len(bs)) if i not in pb] + [([], [j]) for j in range(len(as_)) if j not in pa]
+    return sorted(groups, key=lambda g: (g[0] or [1e9], g[1]))
 
 
 def finding(cls, kind, sev, item, before=None, after=None) -> dict:
@@ -283,7 +361,20 @@ def present(text: str, raw: str) -> bool:
     return bool(re.search(r"(?<!\w)" + re.escape(text.lower()) + r"(?!\w)", raw.lower()))
 
 
-def compare_items(cls: str, b: Doc, a: Doc, out: list, kept: dict) -> None:
+def unmatched(bc: Counter, ac: Counter) -> tuple[list[str], list[str]]:
+    """Number keys on each side without a partner; a unit on one side only still matches ("500" and "500 record")."""
+    lost, gained = sorted((bc - ac).elements()), sorted((ac - bc).elements())
+    for k in list(lost):
+        v, unit = (k.split(" ", 1) + [""])[:2]
+        for k2 in gained:
+            v2, unit2 = (k2.split(" ", 1) + [""])[:2]
+            if v == v2 and (not unit or not unit2 or unit == unit2):
+                lost.remove(k), gained.remove(k2)
+                break
+    return lost, gained
+
+
+def compare_items(cls: str, b: Doc, a: Doc, out: list, kept: dict) -> set:
     drop_sev, add_sev = CLASSES[cls]
     bc = Counter(k for k, _, _ in b.items[cls])
     ac = Counter(k for k, _, _ in a.items[cls])
@@ -294,15 +385,10 @@ def compare_items(cls: str, b: Doc, a: Doc, out: list, kept: dict) -> None:
     if cls in ("identifiers", "entities", "attribution"):   # still there, just not in the same form
         dropped = [k for k in dropped if not present(first(b, k)[0], a.raw) and not present(k.split("code:")[-1], a.raw)]
         added = [k for k in added if not present(first(a, k)[0], b.raw) and not present(k.split("code:")[-1], b.raw)]
-    if cls == "numbers":   # "200-500 ms" against "200 ms to 500 ms": a unit on one side only still matches
-        for k in list(dropped):
-            v, unit = (k.split(" ", 1) + [""])[:2]
-            for k2 in added:
-                v2, unit2 = (k2.split(" ", 1) + [""])[:2]
-                if v == v2 and (not unit or not unit2 or unit == unit2):
-                    dropped.remove(k), added.remove(k2), kept[cls].append(k)
-                    break
-        kept[cls].sort()
+    if cls == "numbers":   # "200-500 ms" against "200 ms to 500 ms"
+        lost, gained = unmatched(Counter(set(bc)), Counter(set(ac)))
+        kept[cls] = sorted(set(kept[cls]) | (set(dropped) - set(lost)))
+        dropped, added = lost, gained
     for k in dropped:
         shown, pos = first(b, k)
         out.append(finding(cls, "dropped", drop_sev, shown, [b.where(pos)]))
@@ -314,20 +400,40 @@ def compare_items(cls: str, b: Doc, a: Doc, out: list, kept: dict) -> None:
             if k in ac and ac[k] < bc[k]:
                 shown, pos = first(b, k)
                 out.append(finding(cls, "fewer", WARN, f"{shown} ({bc[k]} -> {ac[k]} mentions)", [b.where(pos)]))
+    return set(dropped) | set(added)
 
 
-def compare_sentences(b: Doc, a: Doc, out: list, kept: dict) -> None:
+def compare_numbers(nb: list, na: list, reported: set, pair: tuple, out: list) -> bool:
+    """The numbers of one aligned group: a changed value or two values that swapped what they count."""
+    show = lambda ns: ", ".join(f"{k} {c}".strip() for k, c in ns) or "none"
+    lost, gained = unmatched(Counter(k for k, _ in nb), Counter(k for k, _ in na))
+    if (lost or gained) and not set(lost + gained) <= reported:
+        out.append(finding("numbers", "changed", ERR, f"{show(nb)} -> {show(na)}", *pair))
+        return False
+    counts_b = {k: c for k, c in nb if c}
+    counts_a = {k: c for k, c in na if c}
+    for k, c in counts_b.items():
+        if counts_a.get(k) and counts_a[k] != c and c in counts_a.values():
+            out.append(finding("numbers", "changed", ERR, f"swapped: {show(nb)} -> {show(na)}", *pair))
+            return False
+    return True
+
+
+def compare_sentences(b: Doc, a: Doc, out: list, kept: dict, reported: set) -> None:
     for cls in ("negation", "modals", "quantifiers", "hedges", "connectives", "claims"):
         kept[cls] = 0
     for bi, ai in align(b.sents, a.sents):
         if not ai:
-            out.append(finding("claims", "dropped", WARN, b.sents[bi[0]]["text"][:80], ref(b, bi)))
+            out.append(finding("claims", "dropped", CLASSES["claims"][0], b.sents[bi[0]]["text"][:80], ref(b, bi)))
             continue
         if not bi:
-            out.append(finding("claims", "added", WARN, a.sents[ai[0]]["text"][:80], after=ref(a, ai)))
+            out.append(finding("claims", "added", CLASSES["claims"][1], a.sents[ai[0]]["text"][:80], after=ref(a, ai)))
             continue
         kept["claims"] += 1
         pair = (ref(b, bi), ref(a, ai))
+        if compare_numbers([n for i in bi for n in b.sents[i]["nums"]], [n for j in ai for n in a.sents[j]["nums"]],
+                           reported, pair, out):
+            pass
         nb = sum(b.sents[i]["negation"] for i in bi)
         na = sum(a.sents[j]["negation"] for j in ai)
         if (nb > 0) != (na > 0):
@@ -353,8 +459,13 @@ def compare_sentences(b: Doc, a: Doc, out: list, kept: dict) -> None:
             ca = sum((a.sents[j][cls] for j in ai), Counter())
             for word in sorted(cb - ca):
                 out.append(finding(cls, "dropped", WARN, word, *pair))
+            family = lambda c: Counter(CONNECTIVE_FAMILY.get(w.strip(", "), "causal") for w in c.elements())
+            grew = family(ca) - family(cb) if cls == "connectives" else Counter()
             for word in sorted(ca - cb):
-                out.append(finding(cls, "added", WARN, word, *pair))
+                fam = CONNECTIVE_FAMILY.get(word.strip(", "), "causal")
+                sev = CLASSES[cls][1] if grew[fam] > 0 else WARN
+                grew[fam] -= 1
+                out.append(finding(cls, "added", sev, word, *pair))
             if cb == ca:
                 kept[cls] += 1
 
@@ -390,9 +501,12 @@ def compare(before: str, after: str, source_mode: bool = False, allowed: str | N
     b, a = Doc(before), Doc(after)
     out: list[dict] = []
     kept: dict = {}
+    reported = set()
     for cls in ("numbers", "dates", "identifiers", "entities", "quotes", "attribution"):
-        compare_items(cls, b, a, out, kept)
-    compare_sentences(b, a, out, kept)
+        found = compare_items(cls, b, a, out, kept)
+        if cls == "numbers":
+            reported = found
+    compare_sentences(b, a, out, kept, reported)
     tells, notes, wb, wa = own_tells(before, after)
     ratio = round(wa / wb, 2) if wb else None
     if ratio is not None and not source_mode and (ratio < CUT or ratio > GROWTH):
