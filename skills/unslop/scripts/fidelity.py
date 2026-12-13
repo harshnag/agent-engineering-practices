@@ -12,6 +12,9 @@ Usage:
 Exit 0 when clean, 2 on errors, 1 on warnings only with --strict.
 
 It checks surface facts, not meaning. Standard library only, deterministic, no network.
+Uppercase BCP 14 keywords (MUST, SHOULD, MAY, ...) must survive exactly, case and count included,
+and a lowercase modal must not be swapped for one that says something else (may -> can,
+should -> must, or should dropped): both are errors.
 """
 # The overall shape (extract invariants from both drafts, compare, report dropped and added) and the
 # starting negation and hedge word lists are adapted from scripts/check_invariants.py (extract,
@@ -37,6 +40,7 @@ CUT, GROWTH = 0.6, 1.2
 CLASSES = {
     "numbers": (ERR, ERR), "dates": (ERR, ERR), "identifiers": (ERR, WARN), "entities": (WARN, ERR),
     "quotes": (ERR, ERR), "attribution": (ERR, ERR), "negation": (ERR, ERR), "modals": (WARN, WARN),
+    "spec_keywords": (ERR, ERR),
     "quantifiers": (WARN, WARN), "hedges": (WARN, WARN), "connectives": (WARN, ERR),
     "claims": (WARN, ERR), "length": (WARN, WARN), "own_tells": (WARN, WARN),
 }
@@ -65,6 +69,17 @@ MODAL_RE = {3: re.compile(r"\b(?:must|shall|required|mandatory|never)\b", re.I),
             2: re.compile(r"\b(?:should|will|won't|ought to)\b", re.I),
             1: re.compile(r"\b(?:may|might|could|can|cannot|can't|optional|optionally)\b", re.I)}
 STRENGTH = {3: "strong", 2: "medium", 1: "weak", 0: "none"}
+# Same-tier swaps the strength check cannot see. "may", "might" and "could" say something is possible or
+# permitted; "can" says it is able to happen, "will" that it does, "must" that it has to. "should" is a
+# recommendation; "must", "will" or no modal at all turns it into an order or a fact. Lowercase or
+# sentence-initial only: uppercase keywords are BCP 14 and are compared on their own, exactly.
+LOOSE_MODAL_RE = re.compile(r"\b(?:[Mm]ay|[Mm]ight|[Cc]ould|[Cc]an(?:not|'t)?|[Ww]ill|[Mm]ust|[Ss]hould|[Ss]hall)\b")
+# "If the build should fail" and "Should the build fail, ..." are conditions, not recommendations.
+CONDITIONAL_SHOULD = re.compile(r"\b(?:if|unless|in case)\b(?:\s+[^\s,;:.]+){0,4}\s+$", re.I)
+# "We recommend that you restart it" keeps the strength of "You should restart it".
+KEEPS_SHOULD = re.compile(r"\brecommend(?:s|ed)?\b|\badvise[sd]?\b|\bwe suggest\b", re.I)
+MODAL_SHIFTS = {"may": {"can", "will", "must"}, "might": {"can", "will", "must"}, "could": {"can", "will", "must"},
+                "should": {"must", "will", "shall", None}}
 KINDS = ("changed", "dropped", "fewer", "added")
 MARKERS = {
     "quantifiers": re.compile(r"\b(?:all|every|each|most|some|few|many|only|always|at least|at most|more than|"
@@ -78,7 +93,8 @@ MARKERS = {
 ATTR_VERB = (r"says|said|reports?|reported|found|finds|argues?|argued|notes?|noted|writes?|wrote|claims?|claimed|"
              r"states?|stated|recommends?|recommended|warns?|warned|estimates?|estimated")
 FENCE = r"(?ms)^[ \t]*(```|~~~)[^\n]*\n(.*?)^[ \t]*\1"
-NOT_ENTITY = {"I", "OK", "GB", "MB", "KB", "TB", "AM", "PM"}
+NOT_ENTITY = {"I", "OK", "GB", "MB", "KB", "TB", "AM", "PM",
+              "MUST", "SHALL", "SHOULD", "MAY", "NOT", "REQUIRED", "RECOMMENDED", "OPTIONAL"}   # BCP 14: own class
 
 
 def blank(s: str) -> str:
@@ -216,6 +232,8 @@ class Doc:
             self.nums.append((m.start(), key, counted))
         self.take("quotes", r"\"([^\"\n]{2,200})\"|\u201c([^\u201d\n]{2,200})\u201d",
                   key=lambda m: " ".join((m.group(1) or m.group(2)).split()).strip(".,"), keep=True)
+        for kw, pos in slop_scan.spec_keywords(self.work, self.raw):
+            self.add("spec_keywords", kw, kw, pos)
         self._entities()
 
     def _entities(self) -> None:
@@ -274,6 +292,8 @@ class Doc:
             sents.append({"start": a, "end": b, "line": self.raw.count("\n", 0, a) + 1, "text": text,
                           "key": text.lower(), "nums": [(k, c) for p, k, c in self.nums if a <= p < b],
                           "cw": content_words(w), "negation": len(NEG_RE.findall(w)), "modals": modal,
+                          "modal_words": modal_words(w),
+                          "spec": Counter(k for k, _, p in self.items["spec_keywords"] if a <= p < b),
                           **{c: Counter(x.lower() for x in rx.findall(w)) for c, rx in MARKERS.items()}})
         return sents
 
@@ -419,6 +439,51 @@ def compare_numbers(nb: list, na: list, reported: set, pair: tuple, out: list) -
     return True
 
 
+def show_counts(c: Counter) -> str:
+    return ", ".join(f"{k} x{n}" for k, n in sorted(c.items())) or "none"
+
+
+def modal_words(w: str) -> Counter:
+    """Lowercase modals of one sentence; "cannot" and "can't" count as "can", a conditional "should" not at all."""
+    out: Counter = Counter()
+    for m in LOOSE_MODAL_RE.finditer(w):
+        word = m.group(0).lower()
+        if word == "should" and (CONDITIONAL_SHOULD.search(w[:m.start()]) or
+                                 (m.group(0) == "Should" and not w[:m.start()].strip() and not w.rstrip().endswith("?"))):
+            continue
+        out["can" if word.startswith("can") else word] += 1
+    return out
+
+
+def modal_shift(wb: Counter, wa: Counter, mb: Counter, ma: Counter, after: str = "") -> str | None:
+    """A modal swapped for one that says something else, inside one strength tier or out of it."""
+    lost, gained = wb - wa, wa - wb
+    for word in sorted(lost):
+        to = sorted(t for t in gained if t in MODAL_SHIFTS.get(word, ()))
+        if to:
+            return f"{word} -> {to[0]}"
+        # "You should run it" -> "Run it": a recommendation became an order. "ought to" keeps the count,
+        # and "we recommend" keeps the recommendation.
+        if None in MODAL_SHIFTS.get(word, ()) and sum(ma.values()) < sum(mb.values()) and not KEEPS_SHOULD.search(after):
+            return f"{word} dropped"
+    return None
+
+
+def compare_spec_keywords(b: Doc, a: Doc, out: list, kept: dict) -> None:
+    """Uppercase BCP 14 keywords as an exact, case-sensitive multiset: any change is an error."""
+    bc = Counter(k for k, _, _ in b.items["spec_keywords"])
+    ac = Counter(k for k, _, _ in a.items["spec_keywords"])
+    if not bc and not ac:
+        return
+    kept["spec_keywords"] = 0
+    for kind, doc, mine, theirs in (("dropped", b, bc, ac), ("added", a, ac, bc)):
+        for k in sorted(mine - theirs):
+            pos = next(p for kk, _, p in doc.items["spec_keywords"] if kk == k)
+            where = [doc.where(pos)]
+            out.append(finding("spec_keywords", kind, ERR, f"{k} ({bc[k]} -> {ac[k]})",
+                               *((where, None) if kind == "dropped" else (None, where))))
+
+
 def compare_sentences(b: Doc, a: Doc, out: list, kept: dict, reported: set) -> None:
     for cls in ("negation", "modals", "quantifiers", "hedges", "connectives", "claims"):
         kept[cls] = 0
@@ -449,11 +514,21 @@ def compare_sentences(b: Doc, a: Doc, out: list, kept: dict, reported: set) -> N
         sa = max((rank[k] for k in ma), default=0)
         if sb and sa and sb != sa:
             out.append(finding("modals", "changed", ERR, f"strength {STRENGTH[sb]} -> {STRENGTH[sa]}", *pair))
+        elif shift := modal_shift(sum((b.sents[i]["modal_words"] for i in bi), Counter()),
+                                  sum((a.sents[j]["modal_words"] for j in ai), Counter()), mb, ma,
+                                  " ".join(a.sents[j]["text"] for j in ai)):
+            out.append(finding("modals", "changed", ERR, shift, *pair))
         elif mb != ma:
             kind = "dropped" if sum(mb.values()) > sum(ma.values()) else "added"
             out.append(finding("modals", kind, WARN, f"modals {dict(sorted(mb.items()))} -> {dict(sorted(ma.items()))}", *pair))
         else:
             kept["modals"] += 1
+        kb = sum((b.sents[i]["spec"] for i in bi), Counter())
+        ka = sum((a.sents[j]["spec"] for j in ai), Counter())
+        if kb != ka:
+            out.append(finding("spec_keywords", "changed", ERR, f"{show_counts(kb)} -> {show_counts(ka)}", *pair))
+        elif kb:
+            kept["spec_keywords"] = kept.get("spec_keywords", 0) + 1
         for cls in ("quantifiers", "hedges", "connectives"):
             cb = sum((b.sents[i][cls] for i in bi), Counter())
             ca = sum((a.sents[j][cls] for j in ai), Counter())
@@ -506,6 +581,7 @@ def compare(before: str, after: str, source_mode: bool = False, allowed: str | N
         found = compare_items(cls, b, a, out, kept)
         if cls == "numbers":
             reported = found
+    compare_spec_keywords(b, a, out, kept)
     compare_sentences(b, a, out, kept, reported)
     tells, notes, wb, wa = own_tells(before, after)
     ratio = round(wa / wb, 2) if wb else None

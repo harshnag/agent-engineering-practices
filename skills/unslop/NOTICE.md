@@ -24,6 +24,36 @@ the repository's MIT licence; the notices here apply to the adapted material.
 - stephenturner/skill-deslop, MIT License, Copyright (c) 2026 Stephen D. Turner.
   https://github.com/stephenturner/skill-deslop
   (the scientific-writing guidance in `references/contexts.md`; rewritten)
+- AminBlg/SimpleEnglish, MIT License, Copyright (c) 2026 AminBlg.
+  https://github.com/AminBlg/SimpleEnglish
+  Ideas taken for `references/instructions.md` and the step checks in
+  `scripts/slop_scan.py`: splitting procedures from descriptions with 20- and
+  25-word limits, no telegraph style, condition-first and warning-first steps,
+  one name per thing, and its deterministic lint design. Its rule to rewrite
+  "should" as "must" and "may" as "can" is deliberately not adopted. No
+  dictionary content was copied.
+- danyuchn/asd-ste100-skill, MIT License, Copyright (c) 2026 Dustin Yuchen Teng.
+  https://github.com/danyuchn/asd-ste100-skill
+  Ideas taken: keep the strength of every modal verb, and write agent
+  instructions so a model cannot misread them. (swfsql/asd-ste100-skill is a
+  copy of this project.)
+- Dodaios/ste80-humanizer, MIT License, Copyright (c) 2026 Dodaios.
+  https://github.com/Dodaios/ste80-humanizer
+  Idea taken: treat the STE length limits as soft ceilings.
+- ASD-STE100 Simplified Technical English, Issue 9 (2025), (c) ASD. Rules are
+  paraphrased. No text, dictionary entries, word lists or examples are
+  reproduced, because the standard forbids reproduction "in whole or in part"
+  without written authority from ASD. ASD-STE100 is a trademark of ASD; this
+  project is not affiliated with or endorsed by ASD. The standard is free from
+  https://www.asd-ste100.org.
+- RFC 2119 (Bradner, 1997) and RFC 8174 (Leiba, 2017), BCP 14; ISO/IEC
+  Directives Part 2 (verbal forms); EARS, Mavin, Wilkinson, Harwood and Novak,
+  IEEE RE 2009; INCOSE Guide to Writing Requirements v4 (2023). Cited and
+  paraphrased.
+- Shubert, Spyridakis, Holmback and Coney (1995), Journal of Technical Writing
+  and Communication; Chervak, Drury and Ouellette (1996); O'Brien (2003), EAMT;
+  Marzouk and Hansen-Schirra (2019), Machine Translation 33; Kuhn (2014),
+  Computational Linguistics 40(1). Findings cited.
 - Wikipedia: Signs of AI writing, WikiProject AI Cleanup, CC BY-SA 4.0.
   https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing
   (ideas, pattern names and era dating; descriptions rewritten)
@@ -67,7 +97,7 @@ the repository's MIT licence; the notices here apply to the adapted material.
 - potapov.dev, "Detecting AI Slop: A Code Review Checklist"; dabit3/deslop;
   CodeRabbit's analysis of AI-authored pull requests.
 
-## MIT License (blader/humanizer, hardikpandya/stop-slop, etodanik/deslop, stephenturner/skill-deslop)
+## MIT License (blader/humanizer, hardikpandya/stop-slop, etodanik/deslop, stephenturner/skill-deslop, AminBlg/SimpleEnglish, danyuchn/asd-ste100-skill, Dodaios/ste80-humanizer)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

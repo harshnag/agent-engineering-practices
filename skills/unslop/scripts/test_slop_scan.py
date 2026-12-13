@@ -17,7 +17,11 @@ import slop_scan  # noqa: E402
 
 
 def rules(text):
-    return {h.rule for h in slop_scan.scan(text, "t", False).hits}
+    rep = slop_scan.scan(text, "t", False)
+    return {h.rule for h in rep.hits + rep.advice}
+
+
+L = "Steps:\n\n"    # a lead-in, so the bullets after it can be steps
 
 
 # rule id: (fires on, must not fire on)
@@ -47,6 +51,53 @@ CASES = {
                    ("## What We Found\n\nText.", "Why does it fail? Nobody knows.")],
     "announce-list": [("Here are three things to know.", "There are three files in the folder.")],
     "ai-vocab-era": [("We delve into the logs.", "We dig into the logs.")],
+    # Steps: the near miss is either not a step or a step that keeps the rule. A bullet is a step only
+    # under a lead-in ending in ":", so bullet cases carry one (L).
+    "step-too-long": [("1. Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n",
+                       # Exactly 20 words when the code span, parenthetical, quote and "30 seconds" count as one each.
+                       "1. Run `npm run build --workspace site` (it takes about a minute on a laptop) and wait 30 "
+                       "seconds before you read the \"build finished with no errors\" line in the output of the "
+                       "terminal window again.\n"),
+                      (L + "- Open the settings page and change the retry limit to five before you save the form and "
+                       "wait for the banner to appear.\n",
+                       "1. Check these files before you start the deploy, in this order: the config file, the lock "
+                       "file, the env file and the build log.\n"),
+                      ("1. Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n",
+                       "Open the settings page and change the retry limit to five before you save the form and wait "
+                       "for the banner to appear.\n")],
+    "step-semicolon": [(L + "- Stop the server; it holds the lock.\n", L + "- Stop the server with `kill -s TERM; wait`.\n"),
+                       ("- [ ] notes drafted; reviewed\n", "The server stopped; the lock was released.\n"),
+                       ("1. If the queue is empty, restart the worker; it holds the lock.\n",
+                        "1. The result is stored; nobody reads it.\n"),
+                       ("1. If the build fails, then rerun it; it is safe.\n",
+                        L + "- Test results are stored; nobody reads them.\n"),
+                       ("Steps:\n\n1. Drain it.\n2. Stop it; wait.\n", "The limit is\n3. Stop it; then wait.\n"),
+                       (L + "- Stop the server; it holds the lock.\n",
+                        "Before a merge:\n\n- record the file;\n- run the tests; and\n- ask for review.\n"),
+                       (L + "- Stop the server; it holds the lock.\n", "## Changes\n\n- Stop the server; it holds the lock.\n"),
+                       ("**To stop it:**\n\n- Drain the queue.\n- Stop the server; it holds the lock.\n",
+                        "To stop it, drain the queue.\n\n- Stop the server; it holds the lock.\n"),
+                       (L + "- Run it.\n- Stop the server; it holds the lock.\n",
+                        L + "- Run it.\n\nThat is all.\n\n- Stop the server; it holds the lock.\n"),
+                       ("Notes\n\n1. Stop the worker:\n   - Drain the queue; then wait.\n",
+                        "Notes\n\n1. Stop the worker.\n   - Drain the queue; then wait.\n"),
+                       (L + "- Test the parser; nobody checked.\n", L + "- Test coverage went up; nobody checked.\n")],
+    "step-two-instructions": [("1. Stop the server and then delete the cache.\n", "1. If the build fails, then rerun it.\n"),
+                              (L + "- Run the tests, then push the branch.\n", L + "- Run the tests, then the linter.\n")],
+    "step-condition-last": [("1. Restart the worker if the queue is empty.\n", "1. If the queue is empty, restart the worker.\n"),
+                            (L + "- Stop the server when the queue drains.\n", L + "- Check if the port is open.\n"),
+                            (L + "- Do not push unless the build is green.\n", L + "- Restart the worker if needed.\n"),
+                            ("1. Restart the worker if the queue is empty.\n", "The worker restarts if the queue is empty.\n"),
+                            ("2. Restart the worker if the queue is empty.\n", "1. The worker restarts if the queue is empty.\n"),
+                            ("- [ ] Restart the worker if the queue is empty.\n",
+                             "- [ ] The worker restarts if the queue is empty.\n"),
+                            (L + "- Write the tests if the behavior changed.\n",
+                             L + "- Write tests that would fail if the behavior broke.\n"),
+                            # A changelog: bullets without a lead-in are not steps.
+                            (L + "- Fix a crash when the config file is empty.\n",
+                             "## 2.4.0\n\n- Fix a crash when the config file is empty.\n")],
 }
 
 
@@ -112,11 +163,83 @@ class Stats(unittest.TestCase):
     def test_passive_voice_is_not_a_tell(self):
         self.assertEqual(rules("The report was written in March. The file was deleted by the job."), set())
 
+    def test_long_sentences_and_semicolons_are_stats_only(self):
+        long = ("The worker reads every message from the queue and writes each result to the shared disk before it "
+                "checks the lease and sleeps for a short while")
+        text = f"{long}; then it wakes. The queue is short. It runs on one host. Nobody watches it. It is fine.\n"
+        rep = slop_scan.scan(text, "t", False)
+        self.assertEqual(rep.stats["sentences_over_25_words"], 1)
+        self.assertEqual(rep.stats["sentences_over_25_share"], 0.2)
+        self.assertGreater(rep.stats["longest_sentence_words"], 25)
+        self.assertGreater(rep.stats["semicolons_per_1k"], 0)
+        self.assertEqual({h.rule for h in rep.hits}, set())
+        self.assertEqual(slop_scan.scan("The queue is short.\n", "t", False).stats["sentences_over_25_words"], 0)
+
+    def test_spec_keywords_counted_case_sensitively(self):
+        st = slop_scan.scan("Clients MUST NOT retry. Servers SHOULD log it and MAY drop it.\n", "t", False).stats
+        self.assertEqual((st["spec_keywords"], st["spec_keywords_present"]), (3, True))
+        for text in ("Clients must not retry and may drop it.\n", "Set `MUST` in the file.\n",
+                     "## OPTIONAL SETTINGS\n\nSet it.\n", "OPTIONAL SETTINGS\n=================\n\nSet it.\n",
+                     "OPTIONAL\n---\n\nSet it.\n"):
+            with self.subTest(text=text):
+                st = slop_scan.scan(text, "t", False).stats
+                self.assertEqual((st["spec_keywords"], st["spec_keywords_present"]), (0, False))
+
+    def test_requirement_tables_and_lists_are_not_headings(self):
+        for text in ("| ID | Level |\n|---|---|\n| R1 | SHALL |\n", "- R1: MUST\n", "1. R1: SHOULD NOT\n", "- R1: MUST\n---\n"):
+            with self.subTest(text=text):
+                self.assertEqual(slop_scan.scan(text, "t", False).stats["spec_keywords"], 1)
+
+    def test_lowercase_modals_are_never_flagged(self):
+        self.assertEqual(rules("1. You should restart it. It may fail and could hang.\n"), set())
+
+    def test_step_count(self):
+        text = ("1. Drain it.\n2. Stop it.\n3. If it hangs, kill it.\n4. The job then exits.\n\nThen:\n\n"
+                "- Run the tests.\n- Runs nightly.\n- Test results are kept.\n- [x] notes drafted\n\n"
+                "The limit is\n3. Then it stops.\n")
+        self.assertEqual(slop_scan.scan(text, "t", False).stats["steps"], 5)
+
+    def test_numbered_descriptions_are_not_steps(self):
+        history = ("1. The first fix moved the lock into the database, because the file lock was lost on every "
+                   "restart; it held for a week.\n")
+        self.assertEqual(rules(history), set())
+        self.assertEqual(slop_scan.scan(history, "t", False).stats["steps"], 0)
+        self.assertEqual(slop_scan.scan("- [ ] notes drafted; reviewed\n", "t", False).advice[0].tier, 3)
+
+    def test_step_checks_never_change_the_verdict(self):
+        changelog = ("## 2.4.0\n\n- Fix a crash when the config file is empty.\n- Add a retry flag to the upload "
+                     "command.\n- Test coverage went up for the parser module.\n- Fix a leak when the socket closes.\n")
+        rep = slop_scan.scan(changelog, "t", False)
+        self.assertEqual((rep.stats["steps"], rep.advice), (0, []))
+        self.assertEqual(slop_scan.summarize(rep)["verdict"], "clean")
+        steps = (L + "- Restart the worker if the queue is empty; it holds the lock and then wait.\n"
+                 "- Stop the server and then delete the cache when the disk fills up again.\n")
+        rep = slop_scan.scan(steps, "t", False)
+        self.assertGreaterEqual(len(rep.advice), 4)
+        self.assertEqual([h for h in rep.hits if h.rule.startswith("step-")], [])
+        self.assertEqual(slop_scan.summarize(rep)["weighted"], 0)
+
 
 class Cli(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-B", os.path.join(HERE, "slop_scan.py"), *args],
                               capture_output=True, text=True, encoding="utf-8")
+
+    def test_instruction_checks_have_their_own_section(self):
+        text = L + "- Restart the worker if the queue is empty.\n"
+        run = lambda *a: subprocess.run([sys.executable, "-B", os.path.join(HERE, "slop_scan.py"), *a], input=text,
+                                        capture_output=True, text=True, encoding="utf-8")
+        out = json.loads(run("--json").stdout)
+        self.assertEqual(out["hits"], [])
+        self.assertEqual(out["weighted"], 0)
+        checks = out["instruction_checks"]
+        self.assertEqual(checks["label"], "instruction checks (advice, not AI tells)")
+        self.assertEqual(checks["counts"], {"step-condition-last": 1})
+        self.assertEqual(checks["hits"][0]["line"], 3)
+        p = run()
+        self.assertIn("instruction checks (advice, not AI tells)", p.stdout)
+        self.assertIn("step-condition-last x1", p.stdout)
+        self.assertIn("| clean", p.stdout)
 
     def test_before_runs_fidelity(self):
         before = os.path.join(HERE, "fixtures", "before.md")
