@@ -161,11 +161,13 @@ Also unchecked: prose, relative links, whether a script runs, and the evidence
 rule above. **Everything that makes a skill good here is unchecked**, which is
 why review is a requirement rather than a courtesy.
 
-The scripts in `skills/agent-concurrency/scripts/`,
-`skills/unslop/scripts/slop_scan.py` and `skills/token-efficiency/scripts/` are
-not covered by the gate at all. If you change them, run them. The last has its
-own tests, which were mutation-tested:
+The scripts in `skills/agent-concurrency/scripts/`, `skills/unslop/scripts/`
+and `skills/token-efficiency/scripts/` are not covered by the gate at all. If you
+change them, run them. The last two have their own tests, which were
+mutation-tested:
 
+    python skills/unslop/scripts/test_slop_scan.py
+    python skills/unslop/scripts/test_fidelity.py
     python skills/token-efficiency/scripts/test_cache_report.py
 
 ## Setup

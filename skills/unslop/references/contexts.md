@@ -68,6 +68,16 @@ The core patterns apply everywhere. These notes cover what changes by genre.
 - Argue a point instead of surveying "both sides" by default.
 - End when the argument ends. A last concrete image or implication beats a summary.
 
+## Scientific and academic writing
+
+- Domain terms are precise language, not jargon: keep "weighted interval score" and "hazard ratio". Cut the business words ("leverage", "landscape", "ecosystem") and the AI vocabulary that leak into papers.
+- Passive voice is normal in methods sections. Use "we" for your own work elsewhere.
+- Cite who showed what ("Kobak et al. found..."), not "researchers have shown" or "it has long been recognized that".
+- State the specific implication. "These findings have important implications" says nothing; name the decision or prediction that changes.
+- Nominalizations are part of the register, but piles of them are not. "Optimization of the configuration of the pipeline" can be "we tuned the pipeline".
+- Abstracts have measurable drift words. AI-edited abstracts used "these findings" ten times as often as the originals (Springer 2026), and arXiv abstracts picked up "underexplored", "grounded" and "via" in 2025–2026.
+- Keep hedges that report real uncertainty ("may", "suggests") and the limits section. Those are the science, not slop.
+
 ## Encyclopedic and reference writing
 
 - Keep the tone neutral. State facts with their sources, and leave out significance claims unless a source makes them.

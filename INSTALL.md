@@ -5,7 +5,7 @@ Every agent below reads the same open
 per machine and the rules are available everywhere.
 
 **Nothing here runs code at install time.** A skill is Markdown, sometimes with
-scripts you run deliberately: `agent-concurrency` has two, `unslop` has one, and
+scripts you run deliberately: `agent-concurrency` has two, `unslop` has two with their tests, and
 `token-efficiency` has one with its tests.
 
 ---

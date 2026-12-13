@@ -4,27 +4,65 @@
 examples and word lists from the sources below. The skill as a whole is covered by
 the repository's MIT licence; the notices here apply to the adapted material.
 
-- blader/humanizer v3.0.0, MIT License, Copyright (c) Siqi Chen.
+- blader/humanizer v3, MIT License, Copyright (c) Siqi Chen.
   https://github.com/blader/humanizer
+  Version 4.0.0 (2026-11-10) reversed humanizer's no-invention rule and now
+  tells the model to add true specifics it knows. `unslop` keeps the
+  no-invention rule, because an editor cannot verify what a model claims to
+  know, and the fidelity check exists to catch exactly that kind of addition.
 - hardikpandya/stop-slop, MIT License, Copyright (c) Hardik Pandya.
   https://github.com/hardikpandya/stop-slop
+- etodanik/deslop, MIT License, Copyright (c) 2026 Danny Povolotski.
+  https://github.com/etodanik/deslop
+  Ideas taken: the before/after fidelity check, the bloated and
+  over-compressed profiles, the overcorrection list, the question-heading
+  measurement. `scripts/fidelity.py` follows the shape of its
+  `scripts/check_invariants.py` (an extract step and a compare step) and starts
+  from its negation and hedge word lists; no code was copied. The Graphite
+  reference values in `scripts/slop_scan.py` are figures taken from its copy of
+  the Graphite feature data.
+- stephenturner/skill-deslop, MIT License, Copyright (c) 2026 Stephen D. Turner.
+  https://github.com/stephenturner/skill-deslop
+  (the scientific-writing guidance in `references/contexts.md`; rewritten)
 - Wikipedia: Signs of AI writing, WikiProject AI Cleanup, CC BY-SA 4.0.
   https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing
-  (ideas and pattern names; descriptions rewritten)
-- tropes.fyi by Ossama Chaib. https://tropes.fyi
+  (ideas, pattern names and era dating; descriptions rewritten)
+- tropes.fyi by Ossama Chaib (ossama.is), CC BY 4.0. https://tropes.fyi
   (pattern names referenced; descriptions rewritten)
-- sam-paech/antislop-sampler and the EQ-Bench slop lists, Apache License 2.0.
+- sam-paech/antislop-sampler, Apache License 2.0.
   https://github.com/sam-paech/antislop-sampler
   Licence text: https://www.apache.org/licenses/LICENSE-2.0. Word and phrase
   lists in `references/vocabulary.md` and `scripts/slop_scan.py` were selected
   from these lists and modified.
-- Kobak et al. (2024), "Delving into ChatGPT usage in academic writing through
-  excess vocabulary", arXiv:2406.07016.
-- Juzek & Ward (2024), "Why Does ChatGPT 'Delve' So Much?", arXiv:2412.11385.
+- EQ-Bench Creative Writing v3 leaderboard data, https://eqbench.com. No licence
+  is stated for the data, so the fiction lists cite it as a source and were
+  selected and rewritten rather than copied.
+- Graphite, "AI Tells" (Druck, Paredes & Smith, 2026) and its Opus 5.5 update.
+  https://graphite.io/research/ai-tells. Figures cited, no data copied; the
+  page states no licence for the dataset.
+- Reinhart et al., "Do LLMs write like humans? Variation in grammatical and
+  rhetorical styles", PNAS 122 (2025) e2422455122. Findings cited only
+  (CC BY-NC-ND 4.0).
+- Clark, Martin & Mahowald (2026), "Why is AI-generated language so hard to
+  understand?", arXiv:2610.29162. Findings cited.
+- Terčon & Dobrovoljc (2025), "Linguistic Characteristics of AI-Generated Text:
+  A Survey", arXiv:2510.05136. Findings cited.
+- Paech et al. (2025), "Antislop", arXiv:2510.15061. Figures cited.
+- Russell et al. (2025), arXiv:2501.15654, on how well frequent LLM users
+  detect AI-generated text.
+- Research Integrity and Peer Review (Springer, 2026), a study of AI editing
+  of 1,501 dental abstracts.
+  https://link.springer.com/article/10.1186/s41073-026-00269-0. Figures cited.
+- Kobak et al. (2025), "Delving into LLM-assisted writing in biomedical
+  publications through excess vocabulary", Science Advances 11(27).
+- Juzek & Ward (2025), "Why Does ChatGPT 'Delve' So Much?", COLING 2025,
+  ACL Anthology 2025.coling-main.426.
+- Anthropic, "Prompting Claude Fable 5.1" (the "mannered prose" pattern);
+  paraphrased.
 - potapov.dev, "Detecting AI Slop: A Code Review Checklist"; dabit3/deslop;
   CodeRabbit's analysis of AI-authored pull requests.
 
-## MIT License (blader/humanizer and hardikpandya/stop-slop)
+## MIT License (blader/humanizer, hardikpandya/stop-slop, etodanik/deslop, stephenturner/skill-deslop)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
