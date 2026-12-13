@@ -462,5 +462,5 @@ A rewrite can trade old tells for new ones. Springer's 2026 study of AI-edited a
 - Bullets turned into triads: Collapsing a list into "X, Y, and Z" swaps one tell for another.
 - Synonym cycling to avoid repetition: See H8.
 - Second-generation pet words: "Honestly", "here's the thing", "genuinely" added to sound human.
-- Uniform plain-language rewrites: Forcing every sentence short and simple, as Simple English prompts do, removes the long tail of human sentence lengths, which is itself a model signal. ISO 24495-1 measures whether readers can find and use what they need, not sentence length.
+- Uniform plain-language rewrites: Forcing every sentence short and simple, as Simple English prompts do, removes the long tail of human sentence lengths, which is itself a model signal. ISO 24495-1 measures whether readers can find and use what they need, not sentence length. The length limits in `references/instructions.md` (about 20 words a step, 25 a descriptive sentence) are ceilings for text people act on, not a target for every sentence.
 - Endless passes: Scan, rewrite and rescan once, twice at most. In that repository's blind test (eight items, judged by a model), a second pass aimed only at tells lost to the single pass 5–0.

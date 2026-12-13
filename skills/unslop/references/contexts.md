@@ -1,6 +1,6 @@
 # Genre rules
 
-The core patterns apply everywhere. These notes cover what changes by genre.
+The core patterns apply everywhere. These notes cover what changes by genre. Any passage that tells someone what to do (steps, runbooks, error messages, UI copy, prompts and instructions for agents) or states what a system must do (requirements, specifications) also follows `references/instructions.md`, whatever genre the document is.
 
 ## Chat replies to a user
 
@@ -48,6 +48,13 @@ The core patterns apply everywhere. These notes cover what changes by genre.
 - Use sentence-case headings. Use a heading only where a reader would navigate.
 - Avoid "simply", "just", and "easily". They are false reassurance, and they insult the reader when the step fails.
 - Don't add a "Conclusion" section to reference docs.
+- Steps, runbooks and error messages follow `references/instructions.md`: imperative, one instruction per step, condition first, warning before the step.
+
+## Specifications, requirements and agent instructions
+
+- Keep every modal verb at its strength, and keep BCP 14 keywords (MUST, SHOULD, MAY and the rest) exactly as written, case included. See `references/instructions.md`.
+- One requirement per sentence, condition first, the actor named.
+- AGENTS.md files, skills, system prompts and tool descriptions are instructions for a reader that cannot ask questions. Write them as steps and rules, not as an essay about the rules.
 
 ## Email and Slack
 
