@@ -57,6 +57,11 @@ the repository's MIT licence; the notices here apply to the adapted material.
   publications through excess vocabulary", Science Advances 11(27).
 - Juzek & Ward (2025), "Why Does ChatGPT 'Delve' So Much?", COLING 2025,
   ACL Anthology 2025.coling-main.426.
+- Geng, Dong & Poibeau (2026), arXiv:2603.25638, on vocabulary shifts in arXiv
+  titles and abstracts. Findings cited.
+- ScriptGrain (2026), https://scriptgrain.com/research/the-ai-tells-moved,
+  a single-author, not peer-reviewed analysis of 2.1 million arXiv abstracts.
+  Figures cited, marked as secondary.
 - Anthropic, "Prompting Claude Fable 5.1" (the "mannered prose" pattern);
   paraphrased.
 - potapov.dev, "Detecting AI Slop: A Code Review Checklist"; dabit3/deslop;
