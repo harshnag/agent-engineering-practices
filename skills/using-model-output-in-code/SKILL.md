@@ -83,11 +83,14 @@ change meaning. Gate it:
    improves. The gate checks that numbers, identifiers, links, code spans,
    names, negations and modal verbs are unchanged, and that length stays within
    bounds.
-4. Otherwise keep the original.
+4. For factual text, independently verify that the rewrite preserves meaning.
+   For example, compare each claim against the source records, including who
+   did what to whom. Swapping sender and recipient can pass a surface check.
+5. Keep the original if any check fails, is unavailable or leaves doubt.
 
 The clean-up never blocks or delays the pipeline. On an error, a timeout or a
 failed gate, the original ships. `unslop` provides a scanner and a fidelity
-check that fit steps 1 and 3.
+check that fit steps 1 and 3. Neither verifies meaning.
 
 ## Applying this
 
@@ -99,4 +102,4 @@ check that fit steps 1 and 3.
 | Parse failures in production | Raw reply from a safe repro, or error hashes |
 | Model selection | Fallback resolved from the platform default at the time of use |
 | Readiness | Checked at the point of use, with an alert on a stuck state |
-| Clean-up pass | Scan, one rewrite, fidelity gate, keep the original on any doubt |
+| Clean-up pass | Scan, one rewrite, fidelity gate, independent meaning check for facts; keep the original on any doubt |

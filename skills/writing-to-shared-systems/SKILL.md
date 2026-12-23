@@ -30,8 +30,9 @@ spot a proposed reversal of a decision that the worker cannot explain.
 ## Mark every write; never infer authorship from the account
 
 Give every automated write a machine-readable marker that names the operation:
-a token in a field, a marker line in a comment, a tag. To answer "did the
-automation do this?", look for the marker.
+a token in a field, a marker line in a comment, a tag. The marker identifies
+the operation, not the author of the latest revision. A person can edit a
+post and leave its marker intact.
 
 > **The account is not evidence of authorship.** Automation and people often
 > write under the same identity: a shared service account, a token issued to a
@@ -76,7 +77,8 @@ Rules for the unconfirmed state:
 
 - Never resend. A duplicate ping, close or assignment is visible to people and
   cannot be taken back.
-- Reconcile by reading back and searching for the marker.
+- Find the marker and compare the content with the intended write. A marker
+  alone does not confirm a match.
 - If the read-back itself fails, retry it a bounded number of times. Then
   settle to *closed without resend* and record why.
 - An unsettled item must not block future work forever. Every state above has a
@@ -94,8 +96,15 @@ The gap between the side effect and its journal entry is exactly the
 sent-but-unconfirmed window above. A step with no completion entry is
 reconciled by read-back, not redone.
 
-Dedupe comments by their marker line. Before posting, search the thread for it;
-if it is there, edit or skip.
+Record the revision returned by each successful automated write in the journal
+and confirm it by reading back the same revision and intended content. Never
+adopt a later revision as the automation's own.
+
+Before posting a comment, search the thread for its marker. If found, do not
+post a duplicate. Edit only if the current revision matches the last confirmed
+automated revision for that post. Use that revision as the write precondition.
+If the record is missing, the revisions differ or the precondition fails,
+preserve the post and flag it for review.
 
 ## A recent human decision wins
 
@@ -120,9 +129,9 @@ you did not anticipate.
 
 ## One summary per cycle
 
-Post one summary per cycle. If this cycle's summary already exists (find it by
-marker), edit it in place rather than posting a second. A channel that posts
-twice teaches people to stop reading it.
+Post one summary per cycle. If its marker already exists, apply the journal's
+revision check before editing in place. If you cannot safely edit the summary,
+leave it alone rather than posting a second one.
 
 ## Applying this
 
@@ -130,7 +139,7 @@ Before enabling a writer, check:
 
 | Question | Settled by |
 |---|---|
-| Can it tell its own writes from a person's? | A marker on every write, found by search |
+| Can it safely edit a marked post? | Match the last confirmed automated revision and require it on the write |
 | Can a write overwrite a change made after the read? | A revision precondition on every write |
 | How does it know a write landed? | Read-back with canonical comparison |
 | What does a timeout lead to? | An unconfirmed state with a bounded way out, never a resend |
