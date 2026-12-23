@@ -3,7 +3,7 @@
 The working agreement for anybody, person or agent, who writes anything here.
 
 **Almost nothing in this repository was learned here.** Every rule was extracted
-from two private production codebases, with two exceptions: `unslop`, which is
+from private production codebases, with two exceptions: `unslop`, which is
 adapted from public sources credited in `skills/unslop/NOTICE.md`, and
 `token-efficiency`, which is derived from public provider documentation and from
 one operator's measured agent sessions, recorded with their selection predicate

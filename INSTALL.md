@@ -14,7 +14,7 @@ scripts you run deliberately: `agent-concurrency` has two, `unslop` has two with
 
     gh skill install harshnag/agent-engineering-practices --all --scope user
 
-That places the fourteen skills in `~/.copilot/skills/`, which **GitHub Copilot CLI
+That places the seventeen skills in `~/.copilot/skills/`, which **GitHub Copilot CLI
 and Microsoft Scout both read**. Confirm:
 
     gh skill list
@@ -24,7 +24,7 @@ the command is not found:
 
     gh --version && gh extension upgrade --all
 
-### Install one skill rather than all fourteen
+### Install one skill rather than all seventeen
 
 Recommended for a first look. Start with the shortest and most broadly
 applicable:
@@ -35,7 +35,8 @@ Add more by name at any time: `agent-concurrency`, `agent-handover`,
 `measured-changes`, `external-data-claims`, `verify-in-the-real-thing`,
 `project-agent-instructions`, `durable-project-memory`,
 `resource-safe-tooling`, `coordinating-agents`, `bounded-iteration`, `shipping-changes`, `unslop`,
-`token-efficiency`.
+`token-efficiency`, `writing-to-shared-systems`, `using-model-output-in-code`,
+`running-unattended`.
 
 > **If you later want all of them, add `--force`.** Verified behaviour of
 > `gh` 2.96: `--all` **aborts the whole batch with exit 1** if *any* one skill is
@@ -122,7 +123,7 @@ Installation is not activation, and this is the step most people skip.
 
        ls ~/.copilot/skills/
 
-   Fourteen directories, each containing a `SKILL.md`. Fewer means an install was
+   Seventeen directories, each containing a `SKILL.md`. Fewer means an install was
    refused. See the `--force` note above.
 
 2. Start a fresh agent session. Skills are read at startup.

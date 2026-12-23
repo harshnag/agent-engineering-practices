@@ -180,7 +180,7 @@ Total out of 50. Revise anything below 38. For rewrites, also report fidelity as
 
 - `references/patterns.md`: every pattern with watch-for phrases, fix, keep-conditions, and before/after examples, plus current-model tells (H), grammar profiles and surface statistics (I), and overcorrections (J).
 - `references/vocabulary.md`: AI words and phrases tagged by model era, jargon swaps, chat residue, and fiction slop names and phrases.
-- `references/contexts.md`: genre rules for chat, commits, PRs, READMEs, comments, docs, email, social, essays, scientific papers, wiki, and fiction.
+- `references/contexts.md`: genre rules for chat, commits, PRs, READMEs, comments, docs, email, social, essays, scientific papers, wiki, fiction, and automated pipelines.
 - `references/code.md`: slop checklist for AI-written code and AI-written diffs.
 - `scripts/slop_scan.py`: deterministic scanner with line-referenced hits, per-1,000-word density, and rhythm and word-length stats. `--before FILE` adds the fidelity report. Run with `--help`.
 - `scripts/fidelity.py`: the before/after fidelity check on its own.

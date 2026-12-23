@@ -1,6 +1,6 @@
 ---
 name: bounded-iteration
-description: Rules that keep an agent's time, tool calls and tokens proportional to verified progress, so it does not go in circles. Use when iterating on a failing test or check, adjusting values by trial, rerunning a slow suite, deciding when to stop or re-scope, writing a prompt for a sub-agent, monitoring a running worker for loops or check-gaming, reporting progress, or giving a project fast targeted test entry points.
+description: Rules that keep an agent's time, tool calls and tokens proportional to verified progress, so it does not go in circles. Use when iterating on a failing test or check, adjusting values by trial, rerunning a slow suite, deciding whether a failure is worth retrying, deciding when to stop or re-scope, writing a prompt for a sub-agent, monitoring a running worker for loops or check-gaming, reporting progress, or giving a project fast targeted test entry points.
 license: MIT
 metadata:
   provenance: Extracted from a private production codebase, 2026
@@ -65,6 +65,25 @@ its output, and what you now believe.
 
 "The same check" means the same assertion failing the same way. A different
 failure is information, and may be progress.
+
+## Retry only what a retry can change
+
+A retry is worth its cost only when the failure is one a retry can change: a
+timeout, a transient error, a lock held by someone else. Classify the result
+before deciding to retry:
+
+| Result | Meaning | Retry? |
+|---|---|---|
+| Capped | The source returned the most it ever returns | No. It is complete as far as possible; record the cap |
+| Unavailable | The source cannot answer at all | No, until something about the source changes |
+| Failed | The read broke and might succeed next time | Yes, a bounded number of times |
+
+If a search has a fixed result cap, treating a full page as a failed read
+can keep the same item in the queue forever. Repeating the same query cannot
+raise the cap.
+
+Record that a capped result was capped (`checking-claims`: a limit is not a
+total), but treat the read as done. Bound retries for transient failures.
 
 ## Checks test the product
 

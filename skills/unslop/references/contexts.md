@@ -92,6 +92,17 @@ The core patterns apply everywhere. These notes cover what changes by genre. Any
 - Don't pad notability with media lists or social follower counts.
 - If a detail isn't documented, leave it out. Don't guess ("likely", "presumably").
 
+## Inside an automated pipeline
+
+A rewrite can reverse who sent a message to whom without changing any names. The fidelity script checks surface details, not meaning.
+
+- Run `scripts/slop_scan.py` first. Rewrite only text it flags, and take one pass, not a loop.
+- Require `scripts/fidelity.py` to report no errors and the scan score to improve.
+- For factual text, independently verify the meaning against the source records. If any check fails, is unavailable or leaves doubt, ship the original.
+- Never block or delay the pipeline on the clean-up. On an error or a timeout, the original ships.
+
+`using-model-output-in-code` gives the full gate, including the length bound.
+
 ## Fiction
 
 - Invented detail is the job here, so the fidelity rule doesn't apply. The pattern rules still do.

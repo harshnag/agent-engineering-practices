@@ -119,6 +119,17 @@ Three practices follow:
   behaviour, point the untouched test at the copy. No edit to real source, so it
   is safe in a shared tree and possible long after the code merged.
 
+Two more ways a test stops measuring the code, both from the origin project:
+
+- A fixture missing the version stamps the code reads made every item take the
+  "needs work" branch. The assertion about which items need work was then true
+  by construction, whatever the logic did. Build fixtures that reach every
+  branch the assertion distinguishes, and check that they do.
+- Tests coupled to the real clock, with a fixed "now" in the fixture but real
+  time of day in the code, passed or failed depending on when they ran. Pin the
+  clock in the code under test, then run the suite at shifted wall-clock times
+  to prove nothing still reads the real one.
+
 That is the beginning, not the whole validity argument. A correct gate can stop
 measuring after a refactor; a red mutation baseline can report perfect coverage;
 checker and checked can share one source; or a passing mutation may never have
