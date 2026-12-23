@@ -1,6 +1,6 @@
 ---
 name: external-data-claims
-description: Consuming somebody else's dataset without inheriting their assumptions by publishing the selection predicate beside every count, hard-failing on unrecognised categories, keeping nothing-observed, too-few, withheld and a measured zero as distinct claims, and never letting a derived number travel without what produced it. Use when ingesting a third-party or public dataset, mapping source categories to your own, joining datasets, computing a score or index from data you did not collect, choosing thresholds or bands, deciding how to display missing data, or writing a figure into a document, deck or interface.
+description: Consuming somebody else's dataset without inheriting their assumptions by publishing the selection predicate beside every count, hard-failing on unrecognised categories, keeping nothing-observed, too-few, withheld and a measured zero as distinct claims, and never letting a derived number travel without what produced it. Use when ingesting a third-party or public dataset, mapping source categories to your own, joining datasets, computing a score or index from data you did not collect, choosing a time window, choosing thresholds or bands, deciding how to display missing data, or writing a figure into a document, deck or interface.
 license: MIT
 metadata:
   provenance: Extracted from two private production codebases, 2026
@@ -55,6 +55,17 @@ The transferable part is not the undercount:
 So: **select on the standardised key, never on a human-readable label**, and
 publish the predicate: the field, the values, the window, the version, beside
 every number you quote.
+
+## Pull at least 30 days before claiming anything
+
+> **Pull at least 30 days of data before making a telemetry or data claim**, or
+> state explicitly that the source retains less.
+
+A short window can make a rollout ramp or a one-off spike look like steady
+state. A longer window can reverse the conclusion.
+
+Report the window next to the number, as part of the predicate above. Changing
+the window changes the measurement even when the query is otherwise identical.
 
 ## An unrecognised category must be an error, not a zero
 

@@ -15,10 +15,13 @@ external-data-claims
 measured-changes
 project-agent-instructions
 resource-safe-tooling
+running-unattended
 shipping-changes
 token-efficiency
 unslop
-verify-in-the-real-thing'
+using-model-output-in-code
+verify-in-the-real-thing
+writing-to-shared-systems'
 
 actual=$(
   find skills -mindepth 1 -maxdepth 1 -type d -exec basename {} \; |

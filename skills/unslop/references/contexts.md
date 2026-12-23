@@ -92,6 +92,16 @@ The core patterns apply everywhere. These notes cover what changes by genre. Any
 - Don't pad notability with media lists or social follower counts.
 - If a detail isn't documented, leave it out. Don't guess ("likely", "presumably").
 
+## Inside an automated pipeline
+
+When code, not a person, runs the clean-up on generated text, nobody reads the rewrite before it ships, so the fidelity check is the reader.
+
+- Run `scripts/slop_scan.py` first. Rewrite only text it flags, and take one pass, not a loop.
+- Accept the rewrite only if `scripts/fidelity.py` reports no errors and the scan score improved. Otherwise ship the original.
+- Never block or delay the pipeline on the clean-up. On an error or a timeout, the original ships.
+
+`using-model-output-in-code` gives the full gate, including the length bound.
+
 ## Fiction
 
 - Invented detail is the job here, so the fidelity rule doesn't apply. The pattern rules still do.

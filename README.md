@@ -5,7 +5,7 @@ Portable working rules for AI coding agents, packaged as
 format that GitHub Copilot, Microsoft Scout, Claude Code, Cursor and ~45 other
 agents load on demand.
 
-**The core rules were paid for by specific production failures**, in two
+**The core rules were paid for by specific production failures**, in
 codebases that ran multiple agents against real work for months. This repository
 is the extraction: the rules, generalised to the mechanism underneath, so they
 transfer to any team. Adaptable workflow shapes and dated public research are
@@ -16,7 +16,7 @@ labelled separately; they are not claims of measured adoption benefits.
     gh skill install harshnag/agent-engineering-practices --all --scope user
 
 Every agent that reads `~/.copilot/skills/` picks them up automatically. Confirm
-with `ls ~/.copilot/skills/`; you should see fourteen directories. If you have
+with `ls ~/.copilot/skills/`; you should see seventeen directories. If you have
 installed any of them before, add `--force`, because `--all` aborts the batch
 rather than skipping what is already there.
 
@@ -43,7 +43,7 @@ The pattern repeats across every rule here:
 None of these are caught by working harder or reviewing more carefully. They are
 caught by specific, checkable practices, which is what this repository is.
 
-## The fourteen skills
+## The seventeen skills
 
 | Skill | What it governs |
 |---|---|
@@ -59,6 +59,9 @@ caught by specific, checkable practices, which is what this repository is.
 | [`coordinating-agents`](skills/coordinating-agents/) | Dispatching and steering a fleet when listings are stale and completion is asynchronous |
 | [`bounded-iteration`](skills/bounded-iteration/) | Keeping time, tool calls and tokens proportional to verified progress: fast checks, diagnosis before edits, stop rules, and time-boxed delegation |
 | [`shipping-changes`](skills/shipping-changes/) | Landing and deploying the exact reviewed revision, including migrations and runtime identity |
+| [`writing-to-shared-systems`](skills/writing-to-shared-systems/) | Automation that writes to trackers, chats and wikis people also use: marking its own writes, preconditions, read-back, journals, and losing every tie to a person |
+| [`using-model-output-in-code`](skills/using-model-output-in-code/) | Code that parses or post-processes model replies: tolerant parsing, model swaps as behaviour changes, fallbacks, and gated clean-up |
+| [`running-unattended`](skills/running-unattended/) | Keeping an agent-built service working with nobody watching: self-restart, a watchdog proven to fire, disk growth, host restarts, and a written note of what is not covered |
 | [`unslop`](skills/unslop/) | Writing and auditing prose (and AI-written code) so it does not read as generated, without changing what it says |
 | [`token-efficiency`](skills/token-efficiency/) | Spending fewer tokens for the same work: measuring where spend goes, prompt-cache lifetimes and when keeping a cache warm pays, lean context, and model cost |
 
@@ -96,7 +99,7 @@ Three properties that a document does not have:
 
 ## Adoption
 
-Start with one skill, not fourteen. `checking-claims` is the shortest and has the
+Start with one skill, not seventeen. `checking-claims` has the
 widest application; `agent-concurrency` is the one to take first if more than one
 agent or engineer touches a repository.
 

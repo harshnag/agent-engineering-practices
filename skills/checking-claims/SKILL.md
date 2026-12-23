@@ -1,6 +1,6 @@
 ---
 name: checking-claims
-description: Rules for deciding whether a claim is true before acting on it, especially claims about tooling, searches, censuses, CI, and test gates. Use when about to state how tooling works, interpreting an empty or partial result, quoting a count, searching for absence, choosing a corpus or denominator, reading a linter or reviewer finding, asserting a test catches something, or reviewing an inherited fact, cost, discouragement, or instruction.
+description: Rules for deciding whether a claim is true before acting on it, especially claims about tooling, searches, censuses, CI, and test gates. Use when about to state how tooling works, interpreting an empty or partial result, quoting a count, searching for absence, choosing a corpus or denominator, reading a linter or reviewer finding, asserting a test catches something, stating a status, cause, or owner, or reviewing an inherited fact, cost, discouragement, or instruction.
 license: MIT
 metadata:
   provenance: Extracted from two private production codebases, 2026
@@ -10,7 +10,7 @@ metadata:
 
 # Checking claims
 
-Seven rules about believing things. Each came from a confident inference that
+Rules about believing things. Each came from a confident inference that
 nobody checked, and each cost real work before it was caught.
 
 None of them are about *looking harder*. Looking harder is what the person who
@@ -136,6 +136,23 @@ checking *easy*, not *necessary*.
 
 Corollary: **deferring is cheap; taking the answer on trust is not deferring.**
 
+## Corroborate before you state it
+
+Before you state a number, a status, a cause, or who owns what, confirm it from
+at least two independent sources, and more when they exist: the code and the
+telemetry, or a tracker's history and a separately maintained owner list.
+
+> **If only one source exists, say so and label the claim unconfirmed.**
+
+Independence is the hard part. Two instruments that share the layer that omits
+the answer are not independent; their agreement proves consistency, not
+corroboration. `references/SEARCHES-AND-CORPORA.md` covers that case.
+
+For example, check an owner inferred from assignment history against a
+separately maintained owner list. A fresh query can disprove a stale claim
+of inactivity, but repeating the same query does not give you an independent
+source.
+
 ## Re-running catches what rereading cannot
 
 The one mechanism that works on your own claims.
@@ -227,6 +244,7 @@ Before you assert something, ask which of these it is:
 | A count, a proportion, a tally | State the definition and the sample size, and classify unfiltered matches |
 | From a linter, scanner, or reviewer | Check it against the codebase yourself |
 | A number you measured once | Measure again |
+| A number, status, cause, or owner you are about to state | Two independent sources, or say it is unconfirmed |
 | Inherited from an earlier doc or comment | Check it, especially while rewriting around it |
 | Empty, pending, skipped, or unreadable output | Report the third state; do not turn it into pass or absence |
 | "This test catches that bug" | Start green, prove one mutation applied, and watch that check fail |
